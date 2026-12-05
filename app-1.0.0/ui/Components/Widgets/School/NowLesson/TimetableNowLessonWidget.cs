@@ -241,7 +241,7 @@ public sealed class TimetableNowLessonWidget : WidgetCardBase
             _countdownText.Text = "";
             _teacherText.Text = "";
             _timeText.Text = "";
-            _nextText.Text = "下节课 --";
+            _nextText.Text = $"{AppUtils.Tr("timetable.next_lesson")} --";
             _timeProgressText.Text = "";
             _bottomProgress.Value = 0;
         }
@@ -311,14 +311,14 @@ public sealed class TimetableNowLessonWidget : WidgetCardBase
     // 课间态
     private void RenderPrepare(ScheduleRow prepare, DateTime now)
     {
-        _subjectText.Text = prepare.Subject.Length > 0 ? prepare.Subject : "下节课";
+        _subjectText.Text = prepare.Subject.Length > 0 ? prepare.Subject : AppUtils.Tr("timetable.next_lesson");
         ApplySubjectColor(_subjectText.Text);
 
         if (_showCountdown && TimeOnly.TryParse(prepare.StartTime, out var st))
         {
             var nextStart = now.Date.AddHours(st.Hour).AddMinutes(st.Minute);
             var totalSec = Math.Max(0, (int)(nextStart - now).TotalSeconds);
-            _countdownText.Text = $"{totalSec / 60}:{totalSec % 60:D2} 后上课";
+            _countdownText.Text = AppUtils.Tr("timetable.starts_in", ("m", totalSec / 60), ("s", $"{totalSec % 60:D2}"));
         }
         else
         {
@@ -332,7 +332,7 @@ public sealed class TimetableNowLessonWidget : WidgetCardBase
         if (_showDuration && TimeOnly.TryParse(prepare.StartTime, out var s) && TimeOnly.TryParse(prepare.EndTime, out var e))
         {
             var totalMin = (e.Hour * 60 + e.Minute) - (s.Hour * 60 + s.Minute);
-            _nextText.Text = $"时长 {totalMin}分钟";
+            _nextText.Text = AppUtils.Tr("timetable.duration_minutes", ("n", totalMin));
         }
         else
         {
@@ -381,11 +381,11 @@ public sealed class TimetableNowLessonWidget : WidgetCardBase
         // 考试/假期 整日占位 不按课间渲染
         var wholeDay = current.Mark is ScheduleMark.Exam or ScheduleMark.Holiday;
         _subjectText.Text = current.IsBreak
-            ? (current.BreakName.Length > 0 ? current.BreakName : "课间休息")
+            ? (current.BreakName.Length > 0 ? current.BreakName : AppUtils.Tr("timetable.break_rest"))
             : (current.Subject.Length > 0 ? current.Subject : "--");
 
         _teacherText.Text = _showTeacher
-            ? (current.IsBreak && !wholeDay ? "课间休息" : TeacherDisplay(current.Teacher))
+            ? (current.IsBreak && !wholeDay ? AppUtils.Tr("timetable.break_rest") : TeacherDisplay(current.Teacher))
             : "";
         var week = TimetableScheduleProvider.GetWeekLabel();
         _timeText.Text = wholeDay
@@ -399,8 +399,8 @@ public sealed class TimetableNowLessonWidget : WidgetCardBase
         if (_showNext)
         {
             _nextText.Text = nextRow is not null && nextRow.Subject.Length > 0
-                ? $"下节课 {nextRow.Subject}"
-                : "下节课 --";
+                ? AppUtils.Tr("timetable.next_lesson_named", ("name", nextRow.Subject))
+                : $"{AppUtils.Tr("timetable.next_lesson")} --";
         }
         else
         {
@@ -424,9 +424,9 @@ public sealed class TimetableNowLessonWidget : WidgetCardBase
         }
     }
 
-    // 原版 teacher[0]+"老师"
+    // 教师简称
     private static string TeacherDisplay(string teacher) =>
-        teacher.Length > 0 ? $"{teacher[0]}老师" : "";
+        teacher.Length > 0 ? AppUtils.Tr("timetable.teacher", ("name", teacher[0])) : "";
 
     private void ApplyStyle()
     {

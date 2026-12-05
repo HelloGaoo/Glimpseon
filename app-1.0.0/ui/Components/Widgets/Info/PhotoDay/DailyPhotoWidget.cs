@@ -113,8 +113,8 @@ public sealed class DailyPhotoWidget : WidgetCardBase
         {
             _image.Source = sample;
             _hasPhoto = true;
-            _title.Text = "每日一图";
-            _copyright.Text = "示例图片";
+            _title.Text = AppUtils.Tr("photo.title");
+            _copyright.Text = AppUtils.Tr("photo.sample");
             _shade.IsVisible = true;
             _status.IsVisible = false;
         }
@@ -150,7 +150,7 @@ public sealed class DailyPhotoWidget : WidgetCardBase
         _loading = true;
         if (!_hasPhoto)
         {
-            ShowStatus("正在获取今日图片…");
+            ShowStatus(AppUtils.Tr("photo.loading"));
         }
 
         DailyPhotoFetch? fetch = null;
@@ -172,7 +172,7 @@ public sealed class DailyPhotoWidget : WidgetCardBase
         }
         else if (!_hasPhoto)
         {
-            ShowStatus("今日图片暂不可用");
+            ShowStatus(AppUtils.Tr("photo.unavailable"));
         }
         _loading = false;
     }

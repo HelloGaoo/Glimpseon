@@ -25,7 +25,7 @@
                          IsSettingsVisible="False"
                          SelectionChanged="OnNavSelectionChanged">
       <fa:FANavigationView.MenuItems>
-        <!-- 通用/时间/外观/天气/AI/网格/日志/提醒/空间/隐私/高级/插件 -->
+        <!-- 通用/时间/外观/天气/AI/维护/插件 -->
         <fa:FANavigationViewItem x:Name="NavGeneral" Tag="general">
           <fa:FANavigationViewItem.IconSource>
             <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE115;" FontSize="20" />
@@ -51,29 +51,9 @@
             <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE99A;" FontSize="20" />
           </fa:FANavigationViewItem.IconSource>
         </fa:FANavigationViewItem>
-        <fa:FANavigationViewItem x:Name="NavLog" Tag="log">
+        <fa:FANavigationViewItem x:Name="NavMaintenance" Tag="maintenance">
           <fa:FANavigationViewItem.IconSource>
-            <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE130;" FontSize="20" />
-          </fa:FANavigationViewItem.IconSource>
-        </fa:FANavigationViewItem>
-        <fa:FANavigationViewItem x:Name="NavReminder" Tag="reminder">
-          <fa:FANavigationViewItem.IconSource>
-            <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE791;" FontSize="20" />
-          </fa:FANavigationViewItem.IconSource>
-        </fa:FANavigationViewItem>
-        <fa:FANavigationViewItem x:Name="NavStorage" Tag="storage">
-          <fa:FANavigationViewItem.IconSource>
-            <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE8B7;" FontSize="20" />
-          </fa:FANavigationViewItem.IconSource>
-        </fa:FANavigationViewItem>
-        <fa:FANavigationViewItem x:Name="NavPrivacy" Tag="privacy">
-          <fa:FANavigationViewItem.IconSource>
-            <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE192;" FontSize="20" />
-          </fa:FANavigationViewItem.IconSource>
-        </fa:FANavigationViewItem>
-        <fa:FANavigationViewItem x:Name="NavAdvanced" Tag="advanced">
-          <fa:FANavigationViewItem.IconSource>
-            <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE15E;" FontSize="20" />
+            <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE90F;" FontSize="20" />
           </fa:FANavigationViewItem.IconSource>
         </fa:FANavigationViewItem>
         <fa:FANavigationViewItem x:Name="NavPlugins" Tag="plugins" />

@@ -40,8 +40,6 @@ public sealed class AirQualityWidget : WidgetCardBase
     private static readonly Color ColSevere = Color.Parse("#6d1b1b");
     private static readonly Color ColNoData = Color.Parse("#8a8a8a");
 
-    private static readonly string WeekdayNames = "日一二三四五六";
-
     private readonly TextBlock _title;
     private readonly TextBlock _big = new()
     {
@@ -68,7 +66,7 @@ public sealed class AirQualityWidget : WidgetCardBase
     private readonly TextBlock[] _barLabels = new TextBlock[7];
     private readonly TextBlock _empty = new()
     {
-        Text = "暂无空气质量数据",
+        Text = AppUtils.Tr("system.no_air_data"),
         FontSize = WidgetType.Label,
         FontWeight = WidgetWeight.Body,
         TextAlignment = TextAlignment.Center,
@@ -81,7 +79,7 @@ public sealed class AirQualityWidget : WidgetCardBase
 
     public AirQualityWidget(ComponentDefinition definition) : base(definition)
     {
-        _title = CardChrome.Title("空气指数");
+        _title = CardChrome.Title(AppUtils.Tr("air_quality.title"));
         _title.TextTrimming = TextTrimming.CharacterEllipsis;
         _title.MaxLines = 1;
 
@@ -246,16 +244,16 @@ public sealed class AirQualityWidget : WidgetCardBase
     }
 
     private static string WeekLabel(int index) =>
-        WeekdayNames[(int)DateTime.Today.AddDays(index).DayOfWeek].ToString();
+        AppUtils.Tr("air_quality.weekdays")[(int)DateTime.Today.AddDays(index).DayOfWeek].ToString();
 
     private static string LevelWord(int value) => value switch
     {
-        <= 50 => "优",
-        <= 100 => "良",
-        <= 150 => "轻度污染",
-        <= 200 => "中度污染",
-        <= 300 => "重度污染",
-        _ => "严重污染",
+        <= 50 => AppUtils.Tr("air_quality.level_good"),
+        <= 100 => AppUtils.Tr("air_quality.level_moderate"),
+        <= 150 => AppUtils.Tr("air_quality.level_light"),
+        <= 200 => AppUtils.Tr("air_quality.level_medium"),
+        <= 300 => AppUtils.Tr("air_quality.level_heavy"),
+        _ => AppUtils.Tr("air_quality.level_severe"),
     };
 
     private static Color LevelColor(int value) => value switch

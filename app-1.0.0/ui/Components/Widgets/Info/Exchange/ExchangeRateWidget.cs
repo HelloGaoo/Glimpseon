@@ -35,17 +35,17 @@ namespace Glimpseon.UI;
 /// </summary>
 public sealed class ExchangeRateWidget : WidgetCardBase
 {
-    private static readonly Dictionary<string, string> CurrencyNames = new()
+    private static readonly Dictionary<string, string> CurrencyKeys = new()
     {
-        ["USD"] = "美元",
-        ["EUR"] = "欧元",
-        ["JPY"] = "日元",
-        ["HKD"] = "港币",
-        ["GBP"] = "英镑",
-        ["KRW"] = "韩元",
-        ["AUD"] = "澳元",
-        ["CAD"] = "加元",
-        ["SGD"] = "新加坡元",
+        ["USD"] = "exchange.currency_usd",
+        ["EUR"] = "exchange.currency_eur",
+        ["JPY"] = "exchange.currency_jpy",
+        ["HKD"] = "exchange.currency_hkd",
+        ["GBP"] = "exchange.currency_gbp",
+        ["KRW"] = "exchange.currency_krw",
+        ["AUD"] = "exchange.currency_aud",
+        ["CAD"] = "exchange.currency_cad",
+        ["SGD"] = "exchange.currency_sgd",
     };
 
     private readonly TextBlock _title;
@@ -78,7 +78,7 @@ public sealed class ExchangeRateWidget : WidgetCardBase
     };
     private readonly TextBlock _loadingText = new()
     {
-        Text = "正在获取汇率…",
+        Text = AppUtils.Tr("exchange.loading"),
         FontSize = WidgetType.Label,
         FontWeight = WidgetWeight.Body,
         HorizontalAlignment = HorizontalAlignment.Center,
@@ -87,7 +87,7 @@ public sealed class ExchangeRateWidget : WidgetCardBase
     };
     private readonly TextBlock _emptyText = new()
     {
-        Text = "暂无汇率数据",
+        Text = AppUtils.Tr("exchange.empty"),
         FontSize = WidgetType.Label,
         FontWeight = WidgetWeight.Body,
         HorizontalAlignment = HorizontalAlignment.Center,
@@ -108,7 +108,7 @@ public sealed class ExchangeRateWidget : WidgetCardBase
     {
         _currencies.AddRange(ReadCurrencies(config));
 
-        _title = CardChrome.Title("汇率牌价");
+        _title = CardChrome.Title(AppUtils.Tr("exchange.title"));
         _flashTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
         _flashTimer.Tick += (_, _) =>
         {
@@ -158,7 +158,7 @@ public sealed class ExchangeRateWidget : WidgetCardBase
         _refreshIcon.HorizontalAlignment = HorizontalAlignment.Center;
         _refreshIcon.VerticalAlignment = VerticalAlignment.Center;
         _refreshBtn.Child = _refreshIcon;
-        ToolTip.SetTip(_refreshBtn, "立即刷新（跳过缓存）");
+        ToolTip.SetTip(_refreshBtn, AppUtils.Tr("exchange.refresh_now"));
         _refreshBtn.PointerReleased += (_, e) =>
         {
             if (_loading || e.InitialPressMouseButton != MouseButton.Left || !_refreshBtn.IsPointerOver)
@@ -238,7 +238,7 @@ public sealed class ExchangeRateWidget : WidgetCardBase
     // 本地检查时间
     private void UpdateStamp()
     {
-        ToolTip.SetTip(_refreshBtn, _loading ? "正在刷新…" : "立即刷新（跳过缓存）");
+        ToolTip.SetTip(_refreshBtn, _loading ? AppUtils.Tr("exchange.refreshing") : AppUtils.Tr("exchange.refresh_now"));
         if (_flashText is not null)
         {
             _stamp.Text = _flashText;
@@ -246,25 +246,26 @@ public sealed class ExchangeRateWidget : WidgetCardBase
         }
         if (_loading)
         {
-            _stamp.Text = "刷新中…";
+            _stamp.Text = AppUtils.Tr("exchange.refreshing");
             return;
         }
         if (_snapshot is null)
         {
             _stamp.Text = "100 CNY";
-            ToolTip.SetTip(_stamp, "点击右上角刷新");
+            ToolTip.SetTip(_stamp, AppUtils.Tr("exchange.hint"));
             return;
         }
 
         var local = (_checkedAt ?? DateTimeOffset.Now).ToLocalTime();
         _stamp.Text = _offline
-            ? $"缓存 · {local:HH:mm:ss}"
+            ? AppUtils.Tr("exchange.cached_at", ("time", local.ToString("HH:mm:ss")))
             : $"100 CNY · {local:HH:mm:ss}";
         var source = _sourceAt is { } src
             ? src.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)
-            : "未知";
-        ToolTip.SetTip(_stamp,
-            $"本地检查 {local:MM-dd HH:mm:ss}\n数据源更新 {source}（API 每日更新）");
+            : AppUtils.Tr("common.unknown");
+        ToolTip.SetTip(_stamp, AppUtils.Tr("exchange.tip",
+            ("local", local.ToString("MM-dd HH:mm:ss")),
+            ("source", source)));
     }
 
     private Control BuildCell(string code)
@@ -307,7 +308,7 @@ public sealed class ExchangeRateWidget : WidgetCardBase
         });
         var name = new TextBlock
         {
-            Text = CurrencyNames.GetValueOrDefault(code, code),
+            Text = CurrencyKeys.TryGetValue(code, out var nameKey) ? AppUtils.Tr(nameKey) : code,
             FontSize = WidgetType.Micro,
             FontWeight = WidgetWeight.Body,
             Foreground = CardInk.Faint(p),
@@ -357,8 +358,8 @@ public sealed class ExchangeRateWidget : WidgetCardBase
                 _checkedAt = DateTimeOffset.Now;
                 _offline = offline;
                 _flashText = offline
-                    ? $"失败 · 缓存 {_checkedAt.Value:HH:mm:ss}"
-                    : $"已刷新 {_checkedAt.Value:HH:mm:ss}";
+                    ? AppUtils.Tr("exchange.failed_cached", ("time", _checkedAt.Value.ToString("HH:mm:ss")))
+                    : AppUtils.Tr("exchange.refreshed_at", ("time", _checkedAt.Value.ToString("HH:mm:ss")));
                 if (forceNetwork)
                 {
                     Log.Info($"[FX] 手动刷新完成: {snap.Rates.Count} 个币种, 本地 {_checkedAt.Value:HH:mm:ss}");
@@ -366,7 +367,7 @@ public sealed class ExchangeRateWidget : WidgetCardBase
             }
             else
             {
-                _flashText = "刷新失败";
+                _flashText = AppUtils.Tr("exchange.failed");
                 if (forceNetwork)
                 {
                     Log.Warning("[FX] 手动刷新失败且无可用缓存");

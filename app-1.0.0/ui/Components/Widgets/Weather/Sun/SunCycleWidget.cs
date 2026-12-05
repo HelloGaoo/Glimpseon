@@ -36,7 +36,7 @@ public sealed class SunCycleWidget : WidgetCardBase
     private readonly TextBlock _title;
     private readonly TextBlock _riseLabel = new()
     {
-        Text = "日出",
+        Text = AppUtils.Tr("sun.sunrise"),
         FontSize = WidgetType.Micro,
         FontWeight = WidgetWeight.Body,
         HorizontalAlignment = HorizontalAlignment.Left,
@@ -51,7 +51,7 @@ public sealed class SunCycleWidget : WidgetCardBase
     };
     private readonly TextBlock _setLabel = new()
     {
-        Text = "日落",
+        Text = AppUtils.Tr("sun.sunset"),
         FontSize = WidgetType.Micro,
         FontWeight = WidgetWeight.Body,
         HorizontalAlignment = HorizontalAlignment.Right,
@@ -75,7 +75,7 @@ public sealed class SunCycleWidget : WidgetCardBase
     };
     private readonly TextBlock _nightText = new()
     {
-        Text = "夜间",
+        Text = AppUtils.Tr("sun.night"),
         FontSize = WidgetType.Micro,
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
@@ -86,7 +86,7 @@ public sealed class SunCycleWidget : WidgetCardBase
 
     public SunCycleWidget(ComponentDefinition definition) : base(definition)
     {
-        _title = CardChrome.Title("日照时刻");
+        _title = CardChrome.Title(AppUtils.Tr("sun.title"));
 
         var head = new Grid
         {
@@ -183,19 +183,19 @@ public sealed class SunCycleWidget : WidgetCardBase
             _arc.SetProgress(progress);
             _nightText.IsVisible = isNight;
 
-            var dayLength = $"昼长 {HoursMinutes(setTime - riseTime)}";
+            var dayLength = AppUtils.Tr("sun.day_length", ("duration", HoursMinutes(setTime - riseTime)));
             var status = now < riseTime
-                ? $"距日出 {HoursMinutes(riseTime - now)}"
+                ? AppUtils.Tr("sun.to_sunrise", ("duration", HoursMinutes(riseTime - now)))
                 : now <= setTime
-                    ? $"距日落 {HoursMinutes(setTime - now)}"
-                    : $"距日出 {HoursMinutes(riseTime.AddDays(1) - now)}";
+                    ? AppUtils.Tr("sun.to_sunset", ("duration", HoursMinutes(setTime - now)))
+                    : AppUtils.Tr("sun.to_sunrise", ("duration", HoursMinutes(riseTime.AddDays(1) - now)));
             _foot.Text = $"{dayLength} · {status}";
         }
         else
         {
             _arc.SetProgress(1);
             _nightText.IsVisible = false;
-            _foot.Text = "暂无日照数据";
+            _foot.Text = AppUtils.Tr("sun.no_data");
         }
     }
 
@@ -218,7 +218,7 @@ public sealed class SunCycleWidget : WidgetCardBase
         {
             span = TimeSpan.Zero;
         }
-        return $"{(int)span.TotalHours} 小时 {span.Minutes} 分";
+        return AppUtils.Tr("sun.duration_hm", ("h", (int)span.TotalHours), ("m", span.Minutes));
     }
 
     // 读取缓存

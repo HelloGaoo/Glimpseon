@@ -47,22 +47,6 @@ public partial class SettingsWindow : GlimpseonWindow
 
     private static string Tr(string key) => AppUtils.Tr(key);
 
-    /// <summary>页签顺序与文案</summary>
-    private static readonly (string Tag, string Key)[] NavItems =
-    {
-        ("general", "settings.general"),
-        ("time", "settings.time"),
-        ("appearance", "settings.appearance"),
-        ("weather", "settings.weather"),
-        ("ai", "settings.ai.title"),
-        ("log", "settings.log"),
-        ("reminder", "settings.reminder"),
-        ("storage", "settings.storage.title"),
-        ("privacy", "settings.privacy"),
-        ("advanced", "settings.advanced"),
-        ("plugins", "settings.plugins.title"),
-    };
-
     public SettingsWindow()
     {
         InitializeComponent();
@@ -101,11 +85,7 @@ public partial class SettingsWindow : GlimpseonWindow
         NavAppearance.Content = Tr("settings.appearance");
         NavWeather.Content = Tr("settings.weather");
         NavAi.Content = Tr("settings.ai.title");
-        NavLog.Content = Tr("settings.log");
-        NavReminder.Content = Tr("settings.reminder");
-        NavStorage.Content = Tr("settings.storage.title");
-        NavPrivacy.Content = Tr("settings.privacy");
-        NavAdvanced.Content = Tr("settings.advanced");
+        NavMaintenance.Content = Tr("settings.maintenance");
         NavPlugins.Content = Tr("settings.plugins.title");
         // FASymbol 无 Puzzle 用 Shop
         var pluginsIcon = FAIcons.IconSource(FASymbol.Shop);
@@ -129,20 +109,93 @@ public partial class SettingsWindow : GlimpseonWindow
 
     // 卡片构建器
 
-    // 分组标签: 纯文字 不带图标 免被误认成可折叠项
-    private static Control SectionHeader(string text)
+    // 分组标题
+    private static Control SectionHeader(string glyph, string text, bool first = false)
     {
-        return new TextBlock
+        var icon = FAIcons.GlyphCenter(glyph, 16);
+        icon.Opacity = 0.9;
+        var header = new StackPanel
         {
-            Text = text,
-            FontSize = 13,
-            FontWeight = FontWeight.SemiBold,
-            Opacity = 0.62,
-            Margin = new Thickness(2, 20, 0, 8),
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children =
+            {
+                icon,
+                new TextBlock
+                {
+                    Text = text,
+                    FontSize = 15,
+                    FontWeight = FontWeight.Medium,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            },
         };
+        var panel = new StackPanel { Margin = new Thickness(0, first ? 16 : 12, 0, 8) };
+        if (!first)
+        {
+            panel.Children.Add(Divider(0, 12));
+        }
+        panel.Children.Add(header);
+        return panel;
     }
 
+    // 分隔线
+    private static Border Divider(double top, double bottom) => new()
+    {
+        Height = 1,
+        Background = new SolidColorBrush(Color.Parse("#808080"), 0.22),
+        Margin = new Thickness(0, top, 0, bottom),
+    };
+
     private static string HexOf(FASymbol symbol) => ((int)symbol).ToString("X");
+
+    /// <summary>高级折叠组</summary>
+    private static Control Fold(string title, params Control[] children)
+    {
+        var content = new StackPanel { IsVisible = false, Margin = new Thickness(0, 6, 0, 6) };
+        foreach (var child in children)
+        {
+            content.Children.Add(child);
+        }
+        var gear = FAIcons.Glyph(AppIcons.Settings, 13);
+        gear.Opacity = 0.5;
+        var chevron = new TextBlock
+        {
+            Text = AppIcons.ChevronDown,
+            FontFamily = FAIcons.SymbolsFont,
+            FontSize = 10,
+            Opacity = 0.55,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var label = new TextBlock
+        {
+            Text = title,
+            FontSize = 12.5,
+            Opacity = 0.7,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var toggle = new Button
+        {
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 7,
+                Children = { gear, label, chevron },
+            },
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(2, 8),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
+        };
+        toggle.Click += (_, _) =>
+        {
+            content.IsVisible = !content.IsVisible;
+            chevron.Text = content.IsVisible ? AppIcons.ChevronUp : AppIcons.ChevronDown;
+            label.Opacity = content.IsVisible ? 0.9 : 0.7;
+        };
+        return new StackPanel { Children = { toggle, content } };
+    }
 
     private static FASettingsExpander Card(FASymbol icon, string header, string? description, Control? footer) =>
         Card(HexOf(icon), header, description, footer);
@@ -243,7 +296,7 @@ public partial class SettingsWindow : GlimpseonWindow
     private static FASettingsExpander CardColor(FASymbol icon, string header, string description, ConfigItem<string> item) =>
         CardColor(HexOf(icon), header, description, item);
 
-    /// <summary>Color → 配置用十六进制串(不透明输出 #RRGGBB, 否则 #AARRGGBB)</summary>
+    /// <summary>Color → #RRGGBB/#AARRGGBB</summary>
     private static string ToHex(Color c) => c.A == 255
         ? $"#{c.R:X2}{c.G:X2}{c.B:X2}"
         : $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}";
@@ -255,6 +308,7 @@ public partial class SettingsWindow : GlimpseonWindow
         {
             IconSource = FAIcons.IconSourceGlyph(hexIcon),
             Header = header,
+            Margin = new Thickness(0, 0, 0, 6),
         };
         if (!string.IsNullOrEmpty(description))
         {
@@ -332,24 +386,39 @@ public partial class SettingsWindow : GlimpseonWindow
         return Card(hexIcon, header, description, num);
     }
 
-    private static StackPanel MakePageStack(string pageTitle)
+    // 页容器
+    private static StackPanel MakePageStack() => new()
     {
-        return new StackPanel
+        Margin = new Thickness(12, 0, 18, 32),
+        MaxWidth = 960,
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Top,
+    };
+
+    // 页标题
+    private static TextBlock PageTitle(string text) => new()
+    {
+        Text = text,
+        FontSize = 28,
+        FontWeight = FontWeight.Normal,
+        Margin = new Thickness(12, 20, 18, 12),
+    };
+
+    // 页头 + 滚动
+    private static Control Page(string title, Control content)
+    {
+        var scroll = new ScrollViewer { Content = content };
+        Grid.SetRow(scroll, 1);
+        return new Grid
         {
-            Margin = new Thickness(28, 4, 28, 24),
-            MaxWidth = 1000,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
+            RowDefinitions = new RowDefinitions("Auto,*"),
             Children =
             {
-                new TextBlock { Text = pageTitle, FontSize = 26, FontWeight = FontWeight.Normal, Margin = new Thickness(0, 0, 0, 12) },
+                PageTitle(title),
+                scroll,
             },
         };
     }
-
-    private static ScrollViewer Wrap(Control content) => new()
-    {
-        Content = content,
-    };
 
     /// <summary>页内提示条</summary>
     private static void Info(Panel host, FAInfoBarSeverity severity, string message, bool persist = false)
@@ -394,16 +463,12 @@ public partial class SettingsWindow : GlimpseonWindow
     private void BuildPages()
     {
         _pages.Clear();
-        _pages["general"] = Wrap(BuildGeneralPage());
-        _pages["time"] = Wrap(BuildTimePage());
-        _pages["appearance"] = Wrap(BuildAppearancePage());
-        _pages["weather"] = Wrap(BuildWeatherPage());
-        _pages["ai"] = Wrap(BuildAiPage());
-        _pages["log"] = Wrap(BuildLogPage());
-        _pages["reminder"] = Wrap(BuildReminderPage());
-        _pages["storage"] = Wrap(BuildStoragePage());
-        _pages["privacy"] = Wrap(BuildPrivacyPage());
-        _pages["advanced"] = Wrap(BuildAdvancedPage());
+        _pages["general"] = Page(Tr("settings.general"), BuildGeneralPage());
+        _pages["time"] = Page(Tr("settings.time"), BuildTimePage());
+        _pages["appearance"] = Page(Tr("settings.appearance"), BuildAppearancePage());
+        _pages["weather"] = Page(Tr("settings.weather"), BuildWeatherPage());
+        _pages["ai"] = Page(Tr("settings.ai.title"), BuildAiPage());
+        _pages["maintenance"] = Page(Tr("settings.maintenance"), BuildMaintenancePage());
         _pages["plugins"] = BuildPluginsPage();
     }
 
@@ -418,10 +483,7 @@ public partial class SettingsWindow : GlimpseonWindow
     }
 
     /// <summary>
-    /// 重置/导入配置后把新配置下发到全部界面:
-    /// 重建设置页 + 广播所有配置项(主窗口主题/强调色/空闲/自启、首页背景/网格/卡片样式、
-    /// 组件样式等各自订阅了 ValueChanged, 广播后即整体重刷).
-    /// 期间抑制"需重启"弹窗, 避免连续弹窗.
+    /// 配置重置/导入后广播全部配置
     /// </summary>
     private void ApplyConfigToAllUi()
     {
@@ -445,16 +507,21 @@ public partial class SettingsWindow : GlimpseonWindow
 
     private Control BuildGeneralPage()
     {
-        var stack = MakePageStack(Tr("settings.general"));
+        var stack = MakePageStack();
 
-        stack.Children.Add(SectionHeader(Tr("settings.group_startup")));
+        stack.Children.Add(SectionHeader(AppIcons.Power, Tr("settings.group_startup"), true));
         stack.Children.Add(CardSwitch(FASymbol.Play, Tr("wizard.auto_start"), Tr("wizard.auto_start_desc"), Config.AutoStart));
         stack.Children.Add(CardSwitch(FASymbol.View, Tr("wizard.auto_open_idle"), Tr("wizard.auto_open_idle_desc"), Config.AutoOpenOnIdle));
         stack.Children.Add(CardSpin("E823", Tr("settings.idle_minutes"), Tr("settings.idle_minutes_desc"), Config.IdleMinutes, 1, 60));
         stack.Children.Add(CardSwitch("E1D9", Tr("wizard.auto_open_maximize"), Tr("wizard.auto_open_maximize_desc"), Config.AutoOpenMaximize));
+        stack.Children.Add(CardCombo(FASymbol.Cancel, Tr("settings.close_action"), Tr("settings.close_action_desc"), Config.CloseAction,
+            new (string, string)[]
+            {
+                (Tr("settings.minimize_to_tray"), "minimize"),
+                (Tr("settings.close_directly"), "close"),
+            }));
 
-        stack.Children.Add(SectionHeader(Tr("settings.group_ui")));
-        stack.Children.Add(CardSwitch(FASymbol.SlideShow, Tr("settings.writing_freeze"), Tr("settings.writing_freeze_desc"), Config.WritingFreeze));
+        stack.Children.Add(SectionHeader(AppIcons.Settings, Tr("settings.group_ui")));
         stack.Children.Add(CardCombo(FASymbol.World, Tr("settings.language"), Tr("settings.language_desc"), Config.Language,
             new (string, LanguageOption)[]
             {
@@ -462,6 +529,17 @@ public partial class SettingsWindow : GlimpseonWindow
                 (Tr("settings.lang_zh_tw"), LanguageOption.ChineseTraditional),
                 ("English", LanguageOption.English),
                 ("Auto", LanguageOption.Auto),
+            }));
+        stack.Children.Add(CardSwitch(FASymbol.SlideShow, Tr("settings.writing_freeze"), Tr("settings.writing_freeze_desc"), Config.WritingFreeze));
+
+        stack.Children.Add(SectionHeader(AppIcons.Document, Tr("settings.group_content")));
+        stack.Children.Add(CardCombo(FASymbol.Shuffle, Tr("settings.content.rotate"), Tr("settings.content.rotate_desc"), Config.ContentPackRotate,
+            new (string, string)[]
+            {
+                (Tr("settings.content.rotate_schedule"), "schedule"),
+                (Tr("settings.content.rotate_10"), "10分钟"),
+                (Tr("settings.content.rotate_20"), "20分钟"),
+                (Tr("settings.content.rotate_30"), "30分钟"),
             }));
         return stack;
     }
@@ -560,11 +638,11 @@ public partial class SettingsWindow : GlimpseonWindow
 
     private Control BuildTimePage()
     {
-        var stack = MakePageStack(Tr("settings.time"));
+        var stack = MakePageStack();
+        stack.Children.Add(SectionHeader(AppIcons.Clock, Tr("settings.group_clock"), true));
         stack.Children.Add(CardSwitch(FASymbol.Calendar, Tr("settings.use_precise_time"), Tr("settings.use_precise_time_desc"), Config.UsePreciseTime));
-        stack.Children.Add(CardText("E774", Tr("settings.time_server"), Tr("settings.time_server_desc"), Config.TimeServer));
 
-        // 同步状态 + 手动同步(
+        // 同步状态
         var statusText = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Opacity = 0.75 };
         void UpdateStatus()
         {
@@ -611,11 +689,8 @@ public partial class SettingsWindow : GlimpseonWindow
         stack.Children.Add(Card(FASymbol.Sync, Tr("settings.time_sync_status"), Tr("settings.time_sync_status_desc"), syncRow));
 
         stack.Children.Add(CardSpin(FASymbol.Zoom, Tr("settings.time_offset"), Tr("settings.time_offset_desc"), Config.TimeOffset, -9999, 9999));
-        // 课表的周次基准 归时间页
-        stack.Children.Add(SectionHeader(Tr("settings.group_course")));
-        stack.Children.Add(BuildStartDateCard());
 
-        // 自动偏移: 开关 + 增量(
+        // 自动偏移
         var autoToggle = new ToggleSwitch { IsChecked = Config.AutoTimeOffsetEnabled.Value, OnContent = null, OffContent = null };
         autoToggle.IsCheckedChanged += (_, _) => Config.AutoTimeOffsetEnabled.Value = autoToggle.IsChecked == true;
         var inc = new NumericUpDown
@@ -634,7 +709,14 @@ public partial class SettingsWindow : GlimpseonWindow
             Spacing = 12,
             Children = { autoToggle, inc },
         };
-        stack.Children.Add(Card(FASymbol.Add, Tr("settings.auto_time_offset"), Tr("settings.auto_time_offset_desc"), autoRow));
+        var autoCard = Card(FASymbol.Add, Tr("settings.auto_time_offset"), Tr("settings.auto_time_offset_desc"), autoRow);
+
+        stack.Children.Add(Fold(Tr("settings.fold_advanced"),
+            CardText("E774", Tr("settings.time_server"), Tr("settings.time_server_desc"), Config.TimeServer),
+            autoCard));
+
+        stack.Children.Add(SectionHeader(AppIcons.Calendar, Tr("settings.group_course")));
+        stack.Children.Add(BuildStartDateCard());
         return stack;
     }
 
@@ -662,43 +744,9 @@ public partial class SettingsWindow : GlimpseonWindow
 
     private Control BuildAppearancePage()
     {
-        var stack = MakePageStack(Tr("settings.appearance"));
+        var stack = MakePageStack();
 
-        // ── 主题: 一键套整组 ──
-        stack.Children.Add(SectionHeader(Tr("settings.skin.title")));
-        stack.Children.Add(Note(Tr("settings.skin.desc")));
-        stack.Children.Add(BuildSkinPicker());
-
-        // ── 卡片外观 ──
-        stack.Children.Add(SectionHeader(Tr("settings.card_group")));
-        stack.Children.Add(CardSpin(FASymbol.View, Tr("settings.card_blur"), Tr("settings.card_blur_desc"), Config.ComponentCardBlur, 0, 40));
-        stack.Children.Add(CardSpin(FASymbol.Crop, Tr("settings.grid.component_card_radius"), Tr("settings.grid.component_card_radius_desc"), Config.ComponentCardRadius, 0, 29));
-        stack.Children.Add(CardCombo("E794", Tr("settings.card_shadow"), Tr("settings.card_shadow_desc"), Config.ComponentCardShadow,
-            new (string, int)[]
-            {
-                (Tr("settings.shadow_soft"), 1),
-                (Tr("settings.shadow_hard"), 2),
-                (Tr("settings.off"), 0),
-            }));
-        stack.Children.Add(CardCombo(FASymbol.Crop, Tr("settings.card_border"), Tr("settings.card_border_desc"), Config.ComponentCardBorder,
-            new (string, int)[]
-            {
-                (Tr("settings.border_thin"), 1),
-                (Tr("settings.border_strong"), 2),
-                (Tr("settings.border_glow"), 3),
-                (Tr("settings.border_twin"), 4),
-                (Tr("settings.off"), 0),
-            }));
-        stack.Children.Add(CardSpin("E793", Tr("settings.grid.component_card_opacity"), Tr("settings.grid.component_card_opacity_desc"), Config.ComponentCardOpacity, 0, 100));
-        stack.Children.Add(CardColor("E790", Tr("settings.card_bg_color"), Tr("settings.card_bg_color_desc"), Config.ComponentCardColor));
-        stack.Children.Add(CardColor("E8C1", Tr("settings.card_text_color"), Tr("settings.card_text_color_desc"), Config.ComponentTextColor));
-
-        // ── 网格: 原独立页并入 ──
-        stack.Children.Add(SectionHeader(Tr("settings.grid.title")));
-        stack.Children.Add(BuildGridSection());
-
-        // ── 其它 ──
-        stack.Children.Add(SectionHeader(Tr("settings.other")));
+        stack.Children.Add(SectionHeader(AppIcons.Moon, Tr("settings.group_theme"), true));
         stack.Children.Add(CardCombo("E708", Tr("wizard.theme_mode"), Tr("wizard.theme_mode_desc"), Config.ThemeMode,
             new (string, ThemeMode)[]
             {
@@ -707,6 +755,37 @@ public partial class SettingsWindow : GlimpseonWindow
                 (Tr("wizard.theme_system"), ThemeMode.Auto),
             }));
         stack.Children.Add(CardColor("E790", Tr("wizard.primary_color"), Tr("wizard.primary_color_desc"), Config.ThemeColor));
+
+        stack.Children.Add(SectionHeader(AppIcons.Color, Tr("settings.skin.title")));
+        stack.Children.Add(Note(Tr("settings.skin.desc")));
+        stack.Children.Add(BuildSkinPicker());
+
+        stack.Children.Add(SectionHeader(AppIcons.Page, Tr("settings.card_group")));
+        stack.Children.Add(CardSpin(FASymbol.Crop, Tr("settings.grid.component_card_radius"), Tr("settings.grid.component_card_radius_desc"), Config.ComponentCardRadius, 0, 29));
+        stack.Children.Add(CardSpin("E793", Tr("settings.grid.component_card_opacity"), Tr("settings.grid.component_card_opacity_desc"), Config.ComponentCardOpacity, 0, 100));
+        stack.Children.Add(CardColor("E790", Tr("settings.card_bg_color"), Tr("settings.card_bg_color_desc"), Config.ComponentCardColor));
+        stack.Children.Add(CardColor("E8C1", Tr("settings.card_text_color"), Tr("settings.card_text_color_desc"), Config.ComponentTextColor));
+        stack.Children.Add(Fold(Tr("settings.fold_detail"),
+            CardSpin(FASymbol.View, Tr("settings.card_blur"), Tr("settings.card_blur_desc"), Config.ComponentCardBlur, 0, 40),
+            CardCombo("E794", Tr("settings.card_shadow"), Tr("settings.card_shadow_desc"), Config.ComponentCardShadow,
+                new (string, int)[]
+                {
+                    (Tr("settings.shadow_soft"), 1),
+                    (Tr("settings.shadow_hard"), 2),
+                    (Tr("settings.off"), 0),
+                }),
+            CardCombo(FASymbol.Crop, Tr("settings.card_border"), Tr("settings.card_border_desc"), Config.ComponentCardBorder,
+                new (string, int)[]
+                {
+                    (Tr("settings.border_thin"), 1),
+                    (Tr("settings.border_strong"), 2),
+                    (Tr("settings.border_glow"), 3),
+                    (Tr("settings.border_twin"), 4),
+                    (Tr("settings.off"), 0),
+                })));
+
+        stack.Children.Add(SectionHeader(AppIcons.Grid, Tr("settings.grid.title")));
+        stack.Children.Add(BuildGridSection());
         return stack;
     }
 
@@ -714,13 +793,14 @@ public partial class SettingsWindow : GlimpseonWindow
     private static TextBlock Note(string text) => new()
     {
         Text = text,
-        FontSize = 12,
-        Opacity = 0.6,
+        FontSize = 12.5,
+        LineHeight = 19,
+        Opacity = 0.62,
         TextWrapping = TextWrapping.Wrap,
-        Margin = new Thickness(2, 0, 0, 10),
+        Margin = new Thickness(2, 0, 0, 12),
     };
 
-    // 网格: 预览 + 两项参数
+    // 网格
     private Control BuildGridSection()
     {
         var panel = new StackPanel();
@@ -764,8 +844,9 @@ public partial class SettingsWindow : GlimpseonWindow
         Config.ComponentCardRadius.ValueChanged += v => Dispatcher.UIThread.Post(() => radiusPreview.CardRadius = v);
         Config.ComponentCardOpacity.ValueChanged += v => Dispatcher.UIThread.Post(() => radiusPreview.CardOpacity = v);
 
-        panel.Children.Add(CardSpin(FASymbol.ViewAll, Tr("settings.grid.short_side_cells"), Tr("settings.grid.short_side_cells_desc"), Config.GridShortSideCells, 6, 96));
-        panel.Children.Add(CardSpin(FASymbol.AllApps, Tr("settings.grid.inset_percent"), Tr("settings.grid.inset_percent_desc"), Config.GridInsetPercent, 0, 30));
+        panel.Children.Add(Fold(Tr("settings.fold_advanced"),
+            CardSpin(FASymbol.ViewAll, Tr("settings.grid.short_side_cells"), Tr("settings.grid.short_side_cells_desc"), Config.GridShortSideCells, 6, 96),
+            CardSpin(FASymbol.AllApps, Tr("settings.grid.inset_percent"), Tr("settings.grid.inset_percent_desc"), Config.GridInsetPercent, 0, 30)));
         return panel;
     }
 
@@ -774,7 +855,7 @@ public partial class SettingsWindow : GlimpseonWindow
     {
         const int columns = 3;
         var rows = (Skins.Length + columns - 1) / columns;
-        var grid = new Grid { ColumnSpacing = 12, RowSpacing = 14, Margin = new Thickness(0, 0, 0, 6) };
+        var grid = new Grid { ColumnSpacing = 12, RowSpacing = 16, Margin = new Thickness(0, 0, 0, 8) };
         for (var c = 0; c < columns; c++)
         {
             grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(1, GridUnitType.Star)));
@@ -1065,9 +1146,9 @@ public partial class SettingsWindow : GlimpseonWindow
 
     private Control BuildWeatherPage()
     {
-        var stack = MakePageStack(Tr("settings.weather"));
+        var stack = MakePageStack();
 
-        // 顶部: 城市 + 刷新
+        // 顶部
         var cityLabel = new TextBlock
         {
             Text = Tr("settings.weather_city_unset"),
@@ -1094,11 +1175,10 @@ public partial class SettingsWindow : GlimpseonWindow
         headerRow.Children.Add(refreshBtn);
         stack.Children.Add(headerRow);
 
-        var updateLabel = new TextBlock { Text = Tr("settings.weather_never_updated"), FontSize = 12, Opacity = 0.7 };
+        var updateLabel = new TextBlock { Text = Tr("settings.weather_never_updated"), FontSize = 12, Opacity = 0.7, Margin = new Thickness(0, 2, 0, 0) };
         stack.Children.Add(updateLabel);
-        stack.Children.Add(new Border { Height = 6 });
 
-        // 当前天气: 图标 + 温度
+        // 当前天气
         var iconHost = new Border { Width = 72, Height = 72 };
         var tempLabel = new TextBlock
         {
@@ -1111,17 +1191,17 @@ public partial class SettingsWindow : GlimpseonWindow
         {
             Orientation = Orientation.Horizontal,
             Spacing = 16,
+            Margin = new Thickness(0, 14, 0, 0),
             Children = { iconHost, tempLabel },
         };
         stack.Children.Add(currentRow);
-        stack.Children.Add(new Border { Height = 6 });
 
         // 四项指标
         var (windCard, windValue) = MakeMetricCard(Tr("settings.weather_wind"));
         var (aqiCard, aqiValue) = MakeMetricCard(Tr("settings.weather_aqi"));
         var (humidityCard, humidityValue) = MakeMetricCard(Tr("settings.weather_humidity"));
         var (feelsCard, feelsValue) = MakeMetricCard(Tr("settings.weather_feels"));
-        var metricRow = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,*,*,*"), ColumnSpacing = 10 };
+        var metricRow = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,*,*,*"), ColumnSpacing = 10, Margin = new Thickness(0, 16, 0, 0) };
         var metrics = new[] { windCard, aqiCard, humidityCard, feelsCard };
         for (var i = 0; i < metrics.Length; i++)
         {
@@ -1129,7 +1209,7 @@ public partial class SettingsWindow : GlimpseonWindow
             metricRow.Children.Add(metrics[i]);
         }
         stack.Children.Add(metricRow);
-        stack.Children.Add(new Border { Height = 12 });
+        stack.Children.Add(Divider(20, 4));
 
         // 数据来源
         var cityCard = new FASettingsExpander
@@ -1137,6 +1217,7 @@ public partial class SettingsWindow : GlimpseonWindow
             IconSource = FAIcons.IconSource(FASymbol.MapPin),
             Header = Tr("settings.weather_city"),
             Description = Tr("settings.weather_city_desc"),
+            Margin = new Thickness(0, 0, 0, 6),
         };
         var pickCityBtn = new Button { Content = Tr("settings.weather_select_city"), MinWidth = 110 };
         cityCard.Footer = pickCityBtn;
@@ -1180,9 +1261,8 @@ public partial class SettingsWindow : GlimpseonWindow
         stack.Children.Add(sourceCard);
         stack.Children.Add(cityCard);
         stack.Children.Add(latLonCard);
-        stack.Children.Add(CardText(FASymbol.Filter, Tr("settings.weather_alert_exclude"), Tr("settings.weather_alert_exclude_desc"), Config.WeatherAlertExcluded));
 
-        // 设定: 刷新间隔 + 单位
+        // 刷新与单位
         stack.Children.Add(CardCombo(FASymbol.RotateClockwise, Tr("settings.weather_refresh_interval"), Tr("settings.weather_refresh_interval_desc"), Config.WeatherUpdateInterval,
             new (string, string)[]
             {
@@ -1202,8 +1282,10 @@ public partial class SettingsWindow : GlimpseonWindow
                 (Tr("settings.weather_unit_c"), "c"),
                 (Tr("settings.weather_unit_f"), "f"),
             }));
+        stack.Children.Add(Fold(Tr("settings.fold_advanced"),
+            CardText(FASymbol.Filter, Tr("settings.weather_alert_exclude"), Tr("settings.weather_alert_exclude_desc"), Config.WeatherAlertExcluded)));
 
-        // 可见性: 城市 / 经纬度
+        // 数据源显隐
         void ApplySourceVisibility()
         {
             var byCity = Config.WeatherSource.Value == "city";
@@ -1453,9 +1535,11 @@ public partial class SettingsWindow : GlimpseonWindow
 
     // 日志
 
-    private Control BuildLogPage()
+    private void AppendLogSection(StackPanel stack)
     {
-        var stack = MakePageStack(Tr("settings.log"));
+        stack.Children.Add(SectionHeader(AppIcons.ListLines, Tr("settings.log")));
+        var logHost = new StackPanel();
+        stack.Children.Add(logHost);
         var disableCard = CardSwitch(FASymbol.Dismiss, Tr("settings.disable_log"), Tr("settings.disable_log_desc"), Config.DisableLog);
         var levelCard = CardCombo(FASymbol.Code, Tr("settings.log_level"), Tr("settings.log_level_desc"), Config.LogVerbosity,
             new (string, LogVerbosity)[]
@@ -1478,13 +1562,13 @@ public partial class SettingsWindow : GlimpseonWindow
         ApplyEnabled();
         Config.DisableLog.ValueChanged += _ => Dispatcher.UIThread.Post(ApplyEnabled);
 
-        stack.Children.Add(disableCard);
-        stack.Children.Add(levelCard);
-        stack.Children.Add(maxCountCard);
-        stack.Children.Add(maxDaysCard);
-        stack.Children.Add(CardButton(FASymbol.Delete, Tr("settings.clear_log"), Tr("settings.clear_log_desc"), Tr("settings.clear_log_button"),
-            () => _ = ClearLogsAsync(stack)));
-        return stack;
+        logHost.Children.Add(CardButton(FASymbol.Delete, Tr("settings.clear_log"), Tr("settings.clear_log_desc"), Tr("settings.clear_log_button"),
+            () => _ = ClearLogsAsync(logHost)));
+        logHost.Children.Add(Fold(Tr("settings.fold_log_options"),
+            disableCard,
+            levelCard,
+            maxCountCard,
+            maxDaysCard));
     }
 
     /// <summary>清空日志</summary>
@@ -1546,11 +1630,11 @@ public partial class SettingsWindow : GlimpseonWindow
 
     // 提醒
 
-    private Control BuildReminderPage()
+    private void AppendReminderSection(StackPanel stack)
     {
-        var stack = MakePageStack(Tr("settings.reminder"));
+        stack.Children.Add(SectionHeader(AppIcons.Megaphone, Tr("settings.reminder")));
 
-        // 储存
+        // 存储
         var notifyCard = CardSwitch(FASymbol.SaveLocal, Tr("settings.storage_full_notify"), Tr("settings.storage_full_notify_desc"), Config.StorageFullNotify);
         var thresholdCard = CardSpin(FASymbol.Ruler, Tr("settings.storage_full_threshold"), Tr("settings.storage_full_threshold_desc"), Config.StorageFullThreshold, 5, 50);
         var checkCard = CardButton(FASymbol.Refresh, Tr("settings.storage_full_checknow_title"), Tr("settings.storage_full_checknow_desc"), Tr("settings.storage_full_checknow_button"), StorageMonitor.Check);
@@ -1563,7 +1647,7 @@ public partial class SettingsWindow : GlimpseonWindow
         var cpuNotifyCard = CardSwitch(FASymbol.Target, Tr("settings.resource_cpu_notify"), Tr("settings.resource_cpu_notify_desc"), Config.ResourceCpuNotify);
         var cpuThresholdCard = CardSpin(FASymbol.TwoBars, Tr("settings.resource_cpu_threshold"), Tr("settings.resource_cpu_threshold_desc"), Config.ResourceCpuThreshold, 50, 100);
 
-        // 开关关闭时禁用对应阈值与立即检测
+        // 联动禁用
         void ApplyEnabled()
         {
             var storage = Config.StorageFullNotify.Value;
@@ -1586,18 +1670,13 @@ public partial class SettingsWindow : GlimpseonWindow
         stack.Children.Add(memThresholdCard);
         stack.Children.Add(cpuNotifyCard);
         stack.Children.Add(cpuThresholdCard);
-        return stack;
     }
 
-    // 空间
+    // 存储
 
-    private Control BuildStoragePage()
+    private void AppendStorageSection(StackPanel stack)
     {
-        var stack = MakePageStack(Tr("settings.storage.title"));
-        stack.Spacing = 8;
-
-        // 本地磁盘
-        stack.Children.Add(SectionHeader(Tr("settings.storage.drives")));
+        stack.Children.Add(SectionHeader(AppIcons.Folder, Tr("settings.storage.title"), true));
         var drivesPanel = new StackPanel();
         stack.Children.Add(new Border
         {
@@ -1610,7 +1689,7 @@ public partial class SettingsWindow : GlimpseonWindow
         });
 
         // 应用数据
-        stack.Children.Add(SectionHeader(Tr("settings.storage.app_data")));
+        stack.Children.Add(SectionHeader(AppIcons.Document, Tr("settings.storage.app_data")));
 
         var totalValue = MakeMetricValue();
         var ratioValue = MakeMetricValue();
@@ -1681,13 +1760,14 @@ public partial class SettingsWindow : GlimpseonWindow
             }
         }
 
+        var cleanHost = new StackPanel();
         var cleanBtn = new Button
         {
             Content = Tr("settings.storage.clean_all"),
             MinWidth = 120,
             HorizontalAlignment = HorizontalAlignment.Right,
         };
-        cleanBtn.Click += (_, _) => _ = CleanAllAsync(stack);
+        cleanBtn.Click += (_, _) => _ = CleanAllAsync(cleanHost);
 
         var card = new Border
         {
@@ -1716,6 +1796,7 @@ public partial class SettingsWindow : GlimpseonWindow
             },
         };
         stack.Children.Add(card);
+        stack.Children.Add(cleanHost);
 
         async Task ScanStorageAsync()
         {
@@ -1875,7 +1956,7 @@ public partial class SettingsWindow : GlimpseonWindow
                     VerticalAlignment = VerticalAlignment.Center,
                 },
             };
-            // 卷标与盘符同名时退回文件系统类型 避免重复
+            // 卷标重复则显示文件系统
             var name = new TextBlock
             {
                 Text = string.Equals(d.Label, d.Letter, StringComparison.OrdinalIgnoreCase) ? d.Format : d.Label,
@@ -1919,7 +2000,6 @@ public partial class SettingsWindow : GlimpseonWindow
         }
 
         _ = ScanStorageAsync();
-        return stack;
     }
 
     private static TextBlock MakeMetricValue() => new()
@@ -1949,47 +2029,39 @@ public partial class SettingsWindow : GlimpseonWindow
 
     // 隐私
 
-    private Control BuildPrivacyPage()
+    private void AppendPrivacySection(StackPanel stack)
     {
-        var stack = MakePageStack(Tr("settings.privacy"));
-        stack.Children.Add(new TextBlock
-        {
-            Text = Tr("settings.privacy_note"),
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.75,
-            Margin = new Thickness(0, 0, 0, 8),
-        });
+        stack.Children.Add(SectionHeader(AppIcons.Lock, Tr("settings.privacy")));
+        stack.Children.Add(Note(Tr("settings.privacy_note")));
 
         var crashCard = CardSwitch(FASymbol.ReportHacked, Tr("settings.crash_upload"), Tr("settings.crash_upload_desc"), Config.CrashUpload);
         var usageCard = CardSwitch(FASymbol.Account, Tr("settings.usage_upload"), Tr("settings.usage_upload_desc"), Config.UsageUpload);
 
         stack.Children.Add(crashCard);
         stack.Children.Add(usageCard);
-        // TID 只读小字 可选中复制 用户反馈问题时提供此ID定位上报数据
+        // 匿名 ID 可复制
         stack.Children.Add(new SelectableTextBlock
         {
             Text = $"{Tr("settings.anonymous_id")} {Telemetry.TelemetryId}",
             FontSize = 12,
             Opacity = 0.7,
-            Margin = new Thickness(0, 0, 0, 8),
+            Margin = new Thickness(2, 2, 0, 10),
         });
-        return stack;
     }
 
     // AI
 
     private Control BuildAiPage()
     {
-        var stack = MakePageStack(Tr("settings.ai.title"));
+        var stack = MakePageStack();
         stack.Children.Add(new TextBlock
         {
             Text = Tr("settings.ai.note"),
             TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.75,
-            Margin = new Thickness(0, 0, 0, 8),
+            LineHeight = 22,
+            Opacity = 0.72,
+            Margin = new Thickness(0, 0, 0, 18),
         });
-
-        stack.Children.Add(SectionHeader(Tr("settings.ai.title")));
         stack.Children.Add(CardSwitch("E99A", Tr("settings.ai.enabled"), Tr("settings.ai.enabled_desc"), Config.AiEnabled));
 
         var providers = new (string Id, string Label)[]
@@ -2076,24 +2148,15 @@ public partial class SettingsWindow : GlimpseonWindow
         stack.Children.Add(Card("E191", Tr("settings.ai.api_key"), Tr("settings.ai.api_key_desc"), keyBox));
         stack.Children.Add(Card("E70F", Tr("settings.ai.model"), Tr("settings.ai.model_desc"), modelBox));
 
-        stack.Children.Add(SectionHeader(Tr("settings.ai.advanced")));
-        stack.Children.Add(SectionHeader(Tr("settings.group_ai_param")));
-        stack.Children.Add(CardSpin("E945", Tr("settings.ai.temperature"), Tr("settings.ai.temperature_desc"), Config.AiTemperature, 0, 2, 0.1));
-        stack.Children.Add(CardSpin("E8A5", Tr("settings.ai.max_tokens"), Tr("settings.ai.max_tokens_desc"), Config.AiMaxTokens, 64, 8192));
-        stack.Children.Add(CardSpin("E823", Tr("settings.ai.timeout"), Tr("settings.ai.timeout_desc"), Config.AiTimeout, 5, 300));
-        stack.Children.Add(Card("E8BD", Tr("settings.ai.system_prompt"), Tr("settings.ai.system_prompt_desc"), promptBox));
-
-        stack.Children.Add(CardCombo(FASymbol.Shuffle, Tr("settings.ai.pack_rotate"), Tr("settings.ai.pack_rotate_desc"), Config.ContentPackRotate,
-            new (string, string)[]
-            {
-                (Tr("settings.ai.pack_rotate_schedule"), "schedule"),
-                (Tr("settings.ai.pack_rotate_10"), "10分钟"),
-                (Tr("settings.ai.pack_rotate_20"), "20分钟"),
-                (Tr("settings.ai.pack_rotate_30"), "30分钟"),
-            }));
-
         var testBtn = new Button { Content = Tr("settings.ai.test"), MinWidth = 110 };
         stack.Children.Add(Card("E9D9", Tr("settings.ai.test"), Tr("settings.ai.test_desc"), testBtn));
+
+        stack.Children.Add(Fold(Tr("settings.fold_advanced"),
+            CardSpin("E945", Tr("settings.ai.temperature"), Tr("settings.ai.temperature_desc"), Config.AiTemperature, 0, 2, 0.1),
+            CardSpin("E8A5", Tr("settings.ai.max_tokens"), Tr("settings.ai.max_tokens_desc"), Config.AiMaxTokens, 64, 8192),
+            CardSpin("E823", Tr("settings.ai.timeout"), Tr("settings.ai.timeout_desc"), Config.AiTimeout, 5, 300),
+            Card("E8BD", Tr("settings.ai.system_prompt"), Tr("settings.ai.system_prompt_desc"), promptBox)));
+
         testBtn.Click += async (_, _) =>
         {
             testBtn.IsEnabled = false;
@@ -2120,23 +2183,20 @@ public partial class SettingsWindow : GlimpseonWindow
         return stack;
     }
 
-    // 高级
+    // 维护
 
-    private Control BuildAdvancedPage()
+    private Control BuildMaintenancePage()
     {
-        var stack = MakePageStack(Tr("settings.advanced"));
-        stack.Children.Add(SectionHeader(Tr("settings.group_window")));
-        stack.Children.Add(CardCombo(FASymbol.Cancel, Tr("settings.close_action"), Tr("settings.close_action_desc"), Config.CloseAction,
-            new (string, string)[]
-            {
-                (Tr("settings.minimize_to_tray"), "minimize"),
-                (Tr("settings.close_directly"), "close"),
-            }));
-        stack.Children.Add(CardSwitch(FASymbol.Switch, Tr("settings.allow_multiple_instances"), Tr("settings.allow_multiple_instances_desc"), Config.AllowMultipleInstances));
-        stack.Children.Add(CardSwitch(FASymbol.Video, Tr("settings.gpu_acceleration"), Tr("settings.gpu_acceleration_desc"), Config.EnableGpuAcceleration));
-        // GitHub 加速源
-        stack.Children.Add(SectionHeader(Tr("settings.group_update")));
-        stack.Children.Add(CardCombo(FASymbol.Globe, Tr("settings.github_source"), Tr("settings.github_source_desc"), Config.DownloadSource,
+        var stack = MakePageStack();
+        AppendStorageSection(stack);
+        AppendReminderSection(stack);
+        AppendPrivacySection(stack);
+        AppendLogSection(stack);
+
+        stack.Children.Add(SectionHeader(AppIcons.Download, Tr("settings.group_update")));
+        var actionHost = new StackPanel();
+        stack.Children.Add(actionHost);
+        actionHost.Children.Add(CardCombo(FASymbol.Globe, Tr("settings.github_source"), Tr("settings.github_source_desc"), Config.DownloadSource,
             DownloadSources.Sources
                 .Select(kv => (Tr(kv.Value.NameKey), kv.Key))
                 .ToArray()));
@@ -2144,20 +2204,26 @@ public partial class SettingsWindow : GlimpseonWindow
         // 配置导入/导出
         var exportBtn = new Button { Content = Tr("settings.export_button"), MinWidth = 90 };
         var importBtn = new Button { Content = Tr("settings.import_button"), MinWidth = 90 };
-        exportBtn.Click += (_, _) => _ = ExportConfigAsync(stack);
-        importBtn.Click += (_, _) => _ = ImportConfigAsync(stack);
+        exportBtn.Click += (_, _) => _ = ExportConfigAsync(actionHost);
+        importBtn.Click += (_, _) => _ = ImportConfigAsync(actionHost);
         var ioRow = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 8,
             Children = { exportBtn, importBtn },
         };
-        stack.Children.Add(Card(FASymbol.SaveAs, Tr("settings.config_import_export"), Tr("settings.config_import_export_desc"), ioRow));
+        actionHost.Children.Add(Card(FASymbol.SaveAs, Tr("settings.config_import_export"), Tr("settings.config_import_export_desc"), ioRow));
 
-        stack.Children.Add(SectionHeader(Tr("settings.group_maint")));
-        stack.Children.Add(CardButton(FASymbol.Undo, Tr("settings.reset_default"), Tr("settings.reset_default_desc"), Tr("settings.reset_default_button"),
-            () => _ = ResetDefaultAsync(stack)));
-        stack.Children.Add(CardSwitch(FASymbol.Flag, Tr("settings.debug_mode"), Tr("settings.debug_mode_desc"), Config.DebugMode));
+        stack.Children.Add(SectionHeader(AppIcons.Refresh, Tr("settings.group_maint")));
+        var resetHost = new StackPanel();
+        stack.Children.Add(resetHost);
+        resetHost.Children.Add(CardButton(FASymbol.Undo, Tr("settings.reset_default"), Tr("settings.reset_default_desc"), Tr("settings.reset_default_button"),
+            () => _ = ResetDefaultAsync(resetHost)));
+
+        stack.Children.Add(Fold(Tr("settings.group_dev"),
+            CardSwitch(FASymbol.Switch, Tr("settings.allow_multiple_instances"), Tr("settings.allow_multiple_instances_desc"), Config.AllowMultipleInstances),
+            CardSwitch(FASymbol.Video, Tr("settings.gpu_acceleration"), Tr("settings.gpu_acceleration_desc"), Config.EnableGpuAcceleration),
+            CardSwitch(FASymbol.Flag, Tr("settings.debug_mode"), Tr("settings.debug_mode_desc"), Config.DebugMode)));
         return stack;
     }
 
@@ -2194,20 +2260,14 @@ public partial class SettingsWindow : GlimpseonWindow
     {
         // 铺满内容区
         var page = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
-        page.Children.Add(new TextBlock
-        {
-            Text = Tr("settings.plugins.title"),
-            FontSize = 26,
-            FontWeight = FontWeight.Normal,
-            Margin = new Thickness(28, 4, 28, 12),
-        });
+        page.Children.Add(PageTitle(Tr("settings.plugins.title")));
         // Info() 的落点
-        var infoHost = new StackPanel { Margin = new Thickness(28, 0, 28, 0) };
+        var infoHost = new StackPanel { Margin = new Thickness(12, 0, 18, 0) };
         Grid.SetRow(infoHost, 1);
         page.Children.Add(infoHost);
 
         var body = BuildPluginsBody();
-        body.Margin = new Thickness(28, 0, 28, 20);
+        body.Margin = new Thickness(12, 0, 18, 20);
         Grid.SetRow(body, 2);
         page.Children.Add(body);
 

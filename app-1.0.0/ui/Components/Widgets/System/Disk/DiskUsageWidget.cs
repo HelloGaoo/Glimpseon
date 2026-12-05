@@ -46,7 +46,7 @@ public sealed class DiskUsageWidget : WidgetCardBase
     public DiskUsageWidget(ComponentDefinition definition) : base(definition)
     {
         var top = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,Auto") };
-        top.Children.Add(CardChrome.Title("磁盘容量"));
+        top.Children.Add(CardChrome.Title(AppUtils.Tr("system.disk")));
         Grid.SetColumn(_count, 1);
         top.Children.Add(_count);
 
@@ -100,14 +100,14 @@ public sealed class DiskUsageWidget : WidgetCardBase
     {
         var p = WidgetSurfacePalette.Resolve(CardIsDark);
         _count.Foreground = CardInk.Muted(p);
-        _count.Text = $"{_drives.Count} 个分区";
+        _count.Text = AppUtils.Tr("system.partitions", ("n", _drives.Count));
         _rows.Children.Clear();
 
         if (_drives.Count == 0)
         {
             _rows.Children.Add(new TextBlock
             {
-                Text = "未检测到磁盘",
+                Text = AppUtils.Tr("system.no_disk"),
                 Foreground = CardInk.Muted(p),
                 FontSize = WidgetType.Label,
                 Margin = new Thickness(0, WidgetSpace.GapXs, 0, 0),
@@ -145,7 +145,7 @@ public sealed class DiskUsageWidget : WidgetCardBase
         });
         var info = new TextBlock
         {
-            Text = $"{percent:0}% · 可用 {DataUsageService.FormatBytes(drive.FreeBytes)}",
+            Text = AppUtils.Tr("system.disk_free", ("percent", $"{percent:0}"), ("free", DataUsageService.FormatBytes(drive.FreeBytes))),
             FontSize = WidgetType.Micro,
             FontWeight = WidgetWeight.Body,
             Foreground = CardInk.Muted(p),

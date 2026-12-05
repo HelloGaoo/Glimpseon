@@ -45,7 +45,7 @@ public sealed class RecycleBinWidget : WidgetCardBase
     };
     private readonly TextBlock _unit = new()
     {
-        Text = "项",
+        Text = AppUtils.Tr("recycle.items"),
         FontSize = WidgetType.Micro,
         FontWeight = WidgetWeight.Body,
         VerticalAlignment = VerticalAlignment.Bottom,
@@ -67,7 +67,7 @@ public sealed class RecycleBinWidget : WidgetCardBase
 
     public RecycleBinWidget(ComponentDefinition definition) : base(definition)
     {
-        _title = CardChrome.Title("回收站");
+        _title = CardChrome.Title(AppUtils.Tr("recycle.title"));
 
         _glyph.HorizontalAlignment = HorizontalAlignment.Center;
         _glyph.VerticalAlignment = VerticalAlignment.Center;
@@ -98,8 +98,8 @@ public sealed class RecycleBinWidget : WidgetCardBase
         head.Children.Add(countRow);
 
         Func<bool> drag = () => IsDraggable;
-        _open = new BinButton("打开", null, false, drag);
-        _clear = new BinButton("清空", "再点确认", true, drag);
+        _open = new BinButton(AppUtils.Tr("recycle.open"), null, false, drag);
+        _clear = new BinButton(AppUtils.Tr("recycle.clear"), AppUtils.Tr("recycle.confirm_short"), true, drag);
         var actions = new Grid
         {
             ColumnDefinitions = ColumnDefinitions.Parse("*,*"),
@@ -135,7 +135,7 @@ public sealed class RecycleBinWidget : WidgetCardBase
             {
                 Log.Info("[BIN] 清空首点, 等待第二击确认");
                 _clear.SetPending(true);
-                _size.Text = "再点一次确认清空";
+                _size.Text = AppUtils.Tr("recycle.confirm_clear");
                 _revert.Stop();
                 _revert.Start();
                 return;
@@ -150,7 +150,7 @@ public sealed class RecycleBinWidget : WidgetCardBase
             else
             {
                 _snap = RecycleBinService.Query();
-                _size.Text = "清空失败，请重试";
+                _size.Text = AppUtils.Tr("recycle.clear_failed");
                 _size.Foreground = CardInk.Danger();
                 _notice.Stop();
                 _notice.Start();
@@ -199,7 +199,7 @@ public sealed class RecycleBinWidget : WidgetCardBase
         _snap = RecycleBinService.Query();
         if (_snap.Count <= 0)
         {
-            _count.Text = "空的";
+            _count.Text = AppUtils.Tr("recycle.empty");
             _count.FontSize = WidgetType.Body;
             _count.FontWeight = WidgetWeight.Body;
             _unit.IsVisible = false;
@@ -214,7 +214,9 @@ public sealed class RecycleBinWidget : WidgetCardBase
             _count.FontSize = 22;
             _count.FontWeight = WidgetWeight.Display;
             _unit.IsVisible = true;
-            _size.Text = _clear.Pending ? "再点一次确认清空" : $"占用 {DataUsageService.FormatBytes(_snap.Bytes)}";
+            _size.Text = _clear.Pending
+                ? AppUtils.Tr("recycle.confirm_clear")
+                : AppUtils.Tr("recycle.used", ("size", DataUsageService.FormatBytes(_snap.Bytes)));
             _clear.SetEnabled(true);
         }
         ApplyPalette();

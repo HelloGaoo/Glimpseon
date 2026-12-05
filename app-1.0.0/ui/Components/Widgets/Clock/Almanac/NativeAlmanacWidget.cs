@@ -142,7 +142,7 @@ public sealed class NativeAlmanacWidget : WidgetCardBase
         _sdate.HorizontalAlignment = HorizontalAlignment.Right;
         _sdate.Margin = new Thickness(0, 12, 16, 0);
 
-        _label.Text = "农历";
+        _label.Text = AppUtils.Tr("date.lunar");
         _label.FontSize = WidgetType.Micro;
         _label.LetterSpacing = 2;
         _label.Margin = new Thickness(2, 0, 0, WidgetSpace.GapXs);

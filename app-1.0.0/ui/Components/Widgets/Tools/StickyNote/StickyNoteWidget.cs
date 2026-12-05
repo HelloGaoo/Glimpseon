@@ -97,7 +97,7 @@ public sealed class StickyNoteWidget : WidgetCardBase
     };
     private readonly TextBlock _count = new()
     {
-        Text = "0 字",
+        Text = AppUtils.Tr("sticky_note.char_count", ("count", 0)),
         FontSize = WidgetType.Micro,
         FontFamily = WidgetFonts.Ui,
         HorizontalAlignment = HorizontalAlignment.Right,

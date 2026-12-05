@@ -67,13 +67,13 @@ public class WallpaperView : UserControl
 
         // 操作行
         var buttonRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 0) };
-        var fetchButton = new Button { Content = "获取壁纸" };
+        var fetchButton = new Button { Content = AppUtils.Tr("wallpaper.get_wallpaper") };
         fetchButton.Click += async (_, _) => await FetchAndApplyAsync();
-        var setDesktopButton = new Button { Content = "设为桌面" };
+        var setDesktopButton = new Button { Content = AppUtils.Tr("wallpaper.set_desktop") };
         setDesktopButton.Click += (_, _) => SetDesktop();
-        var saveButton = new Button { Content = "另存为" };
+        var saveButton = new Button { Content = AppUtils.Tr("wallpaper.save_as") };
         saveButton.Click += async (_, _) => await SaveWallpaperAsAsync();
-        var openDirButton = new Button { Content = "打开目录" };
+        var openDirButton = new Button { Content = AppUtils.Tr("wallpaper.open_folder") };
         openDirButton.Click += (_, _) => OpenWallpaperDir();
         buttonRow.Children.Add(fetchButton);
         buttonRow.Children.Add(setDesktopButton);
@@ -124,7 +124,7 @@ public class WallpaperView : UserControl
         var path = await WallpaperService.FetchAsync();
         if (path is null)
         {
-            _info.Text = "获取壁纸失败";
+            _info.Text = AppUtils.Tr("wallpaper.fetch_failed_plain");
             return;
         }
         UseWallpaper(path, "");
@@ -213,7 +213,7 @@ public class WallpaperView : UserControl
         }
         var file = await topLevel.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "另存壁纸",
+            Title = AppUtils.Tr("wallpaper.save_title"),
             SuggestedFileName = Path.GetFileNameWithoutExtension(_currentPath),
             DefaultExtension = "jpg",
         });

@@ -32,20 +32,18 @@ namespace Glimpseon.UI;
 /// </summary>
 public sealed class WorldClockWidget : WidgetCardBase
 {
-    private static readonly string[] WeekNames = { "日", "一", "二", "三", "四", "五", "六" };
-
-    private static readonly Dictionary<string, string> CityNames = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, string> CityKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["Asia/Shanghai"] = "北京",
-        ["Asia/Tokyo"] = "东京",
-        ["Europe/London"] = "伦敦",
-        ["America/New_York"] = "纽约",
-        ["Europe/Paris"] = "巴黎",
-        ["America/Los_Angeles"] = "洛杉矶",
-        ["Australia/Sydney"] = "悉尼",
-        ["Asia/Singapore"] = "新加坡",
-        ["Asia/Seoul"] = "首尔",
-        ["Asia/Dubai"] = "迪拜",
+        ["Asia/Shanghai"] = "world_clock.city_beijing",
+        ["Asia/Tokyo"] = "world_clock.city_tokyo",
+        ["Europe/London"] = "world_clock.city_london",
+        ["America/New_York"] = "world_clock.city_new_york",
+        ["Europe/Paris"] = "world_clock.city_paris",
+        ["America/Los_Angeles"] = "world_clock.city_los_angeles",
+        ["Australia/Sydney"] = "world_clock.city_sydney",
+        ["Asia/Singapore"] = "world_clock.city_singapore",
+        ["Asia/Seoul"] = "world_clock.city_seoul",
+        ["Asia/Dubai"] = "world_clock.city_dubai",
     };
 
     private readonly List<(string Id, TimeZoneInfo Zone)> _zones = new();
@@ -60,7 +58,7 @@ public sealed class WorldClockWidget : WidgetCardBase
     };
     private readonly TextBlock _empty = new()
     {
-        Text = "时区不可用",
+        Text = AppUtils.Tr("system.timezone_unavailable"),
         FontSize = WidgetType.Label,
         FontWeight = WidgetWeight.Body,
         HorizontalAlignment = HorizontalAlignment.Center,
@@ -78,7 +76,7 @@ public sealed class WorldClockWidget : WidgetCardBase
             ColumnSpacing = WidgetSpace.GapSm,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        head.Children.Add(CardChrome.Title("多时区"));
+        head.Children.Add(CardChrome.Title(AppUtils.Tr("world_clock.title")));
         Grid.SetColumn(_meta, 1);
         head.Children.Add(_meta);
 
@@ -167,7 +165,7 @@ public sealed class WorldClockWidget : WidgetCardBase
     }
 
     private static string CityName(string id) =>
-        CityNames.TryGetValue(id, out var name) ? name : id.Split('/').Last();
+        CityKeys.TryGetValue(id, out var key) ? AppUtils.Tr(key) : id.Split('/').Last();
 
     private static bool IsLocal(TimeZoneInfo zone) =>
         string.Equals(zone.Id, TimeZoneInfo.Local.Id, StringComparison.OrdinalIgnoreCase)
@@ -183,19 +181,20 @@ public sealed class WorldClockWidget : WidgetCardBase
             var local = TimeZoneInfo.ConvertTime(now, row.Zone);
             row.Time.Text = local.ToString("HH:mm");
             var diff = (local.Date - today).Days;
-            var week = WeekNames[(int)local.DayOfWeek];
+            var week = AppUtils.Tr("weekday.short." + local.DayOfWeek.ToString().ToLowerInvariant());
             row.Date.Text = diff switch
             {
-                > 0 => $"明天 {local:M/d}",
-                < 0 => $"昨天 {local:M/d}",
-                _ when row.Local => $"今天 {local:M/d}",
-                _ => $"{local:M/d} 周{week}",
+                > 0 => AppUtils.Tr("world_clock.tomorrow", ("date", local.ToString("M/d"))),
+                < 0 => AppUtils.Tr("world_clock.yesterday", ("date", local.ToString("M/d"))),
+                _ when row.Local => AppUtils.Tr("world_clock.today", ("date", local.ToString("M/d"))),
+                _ => AppUtils.Tr("world_clock.date_week", ("date", local.ToString("M/d")), ("week", week)),
             };
         }
 
         var offset = TimeZoneInfo.Local.GetUtcOffset(now);
         var abs = offset.Duration();
-        _meta.Text = $"本地 UTC{(offset < TimeSpan.Zero ? "-" : "+")}{abs.Hours:00}:{abs.Minutes:00}";
+        _meta.Text = AppUtils.Tr("world_clock.local_utc",
+            ("offset", $"{(offset < TimeSpan.Zero ? "-" : "+")}{abs.Hours:00}:{abs.Minutes:00}"));
 
         _grid.IsVisible = _zones.Count > 0;
         _empty.IsVisible = _zones.Count == 0;

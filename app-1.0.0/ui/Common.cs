@@ -89,6 +89,7 @@ public static class AppIcons
     public const string Stopwatch = "\uE916";
     public const string History = "\uE81C";
     public const string Calculator = "\uE8EF";
+    public const string Color = "\uE790";
     public const string Music = "\uE8D6";
     public const string Mouse = "\uE8B0";
     public const string Globe = "\uE774";

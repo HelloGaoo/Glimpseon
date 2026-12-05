@@ -66,7 +66,7 @@ public sealed class BatteryStatusWidget : WidgetCardBase
 
     public BatteryStatusWidget(ComponentDefinition definition) : base(definition)
     {
-        _title = CardChrome.Title("电池状态");
+        _title = CardChrome.Title(AppUtils.Tr("system.battery"));
         _icon.HorizontalAlignment = HorizontalAlignment.Center;
         _icon.VerticalAlignment = VerticalAlignment.Center;
 
@@ -142,26 +142,28 @@ public sealed class BatteryStatusWidget : WidgetCardBase
 
         if (!_present)
         {
-            _state.Text = "未检测到电池";
-            _detail.Text = snap.OnAc ? "使用交流电源" : "";
+            _state.Text = AppUtils.Tr("system.no_battery");
+            _detail.Text = snap.OnAc ? AppUtils.Tr("system.ac_power") : "";
             _percentText.Text = "--";
         }
         else
         {
-            _state.Text = _charging ? "充电中" : snap.OnAc ? "已接通电源" : "电池供电";
+            _state.Text = _charging
+                ? AppUtils.Tr("system.charging")
+                : snap.OnAc ? AppUtils.Tr("system.ac_connected") : AppUtils.Tr("system.on_battery");
             _detail.Text = _charging
-                ? "接通电源"
+                ? AppUtils.Tr("system.plugged_in")
                 : snap.MinutesLeft >= 0
                     ? TimeText(snap.MinutesLeft)
-                    : snap.OnAc ? "接通电源" : "剩余时间未知";
+                    : snap.OnAc ? AppUtils.Tr("system.plugged_in") : AppUtils.Tr("system.remaining_unknown");
             _percentText.Text = _known ? $"{_percent}%" : "--";
         }
         ApplyPalette();
     }
 
     private static string TimeText(int minutes) => minutes >= 60
-        ? $"剩余 {minutes / 60} 小时 {minutes % 60} 分"
-        : $"剩余 {minutes} 分钟";
+        ? AppUtils.Tr("system.remaining_hm", ("h", minutes / 60), ("m", minutes % 60))
+        : AppUtils.Tr("system.remaining_min", ("m", minutes));
 
     private void ApplyPalette()
     {

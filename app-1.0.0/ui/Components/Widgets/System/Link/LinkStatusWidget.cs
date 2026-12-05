@@ -48,7 +48,7 @@ public sealed class LinkStatusWidget : WidgetCardBase
 
     public LinkStatusWidget(ComponentDefinition definition) : base(definition)
     {
-        _title = CardChrome.Title("联网状态");
+        _title = CardChrome.Title(AppUtils.Tr("system.link"));
         _dot = CardChrome.Dot(6);
         _stateText = new TextBlock
         {
@@ -68,7 +68,13 @@ public sealed class LinkStatusWidget : WidgetCardBase
         Grid.SetColumn(state, 1);
         head.Children.Add(state);
 
-        string[] captions = { "网卡", "类型", "IP 地址", "网关" };
+        string[] captions =
+        {
+            AppUtils.Tr("system.nic"),
+            AppUtils.Tr("system.link_type"),
+            AppUtils.Tr("system.ip_address"),
+            AppUtils.Tr("system.gateway"),
+        };
         _rows = new Grid
         {
             ColumnDefinitions = ColumnDefinitions.Parse("*,*"),
@@ -112,14 +118,14 @@ public sealed class LinkStatusWidget : WidgetCardBase
 
         _offlineTitle = new TextBlock
         {
-            Text = "未连接网络",
+            Text = AppUtils.Tr("system.no_network"),
             FontSize = WidgetType.Body,
             FontWeight = WidgetWeight.Emphasis,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
         _offlineHint = new TextBlock
         {
-            Text = "请检查网线或 Wi-Fi",
+            Text = AppUtils.Tr("system.check_cable"),
             FontSize = WidgetType.Micro,
             FontWeight = WidgetWeight.Body,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -183,7 +189,7 @@ public sealed class LinkStatusWidget : WidgetCardBase
             _online = true;
             _rows.IsVisible = true;
             _offline.IsVisible = false;
-            _values[0].Text = string.IsNullOrWhiteSpace(link.Name) ? "未知网卡" : link.Name;
+            _values[0].Text = string.IsNullOrWhiteSpace(link.Name) ? AppUtils.Tr("system.unknown_nic") : link.Name;
             _values[1].Text = FormatLink(link);
             _values[2].Text = link.Address;
             _values[3].Text = string.IsNullOrWhiteSpace(link.Gateway) ? "—" : link.Gateway;
@@ -193,7 +199,7 @@ public sealed class LinkStatusWidget : WidgetCardBase
 
     private static string FormatLink(LinkSnapshot link)
     {
-        var kind = string.IsNullOrWhiteSpace(link.Kind) ? "未知" : link.Kind;
+        var kind = string.IsNullOrWhiteSpace(link.Kind) ? AppUtils.Tr("common.unknown") : link.Kind;
         return link.Mbps >= 1
             ? $"{kind} · {link.Mbps.ToString("0", CultureInfo.CurrentCulture)} Mbps"
             : kind;
@@ -203,7 +209,7 @@ public sealed class LinkStatusWidget : WidgetCardBase
     {
         var p = WidgetSurfacePalette.Resolve(CardIsDark);
         _title.Foreground = CardInk.Fg(p);
-        _stateText.Text = _online ? "已连接" : "离线";
+        _stateText.Text = _online ? AppUtils.Tr("system.connected") : AppUtils.Tr("system.offline");
         _stateText.Foreground = _online ? CardAccent.Brush() : CardInk.Faint(p);
         _dot.Background = _online
             ? CardAccent.Brush()
