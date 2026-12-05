@@ -84,14 +84,19 @@ public sealed class WeekTimetablePanel : UserControl
         var bandB = p.BandB;
         var gutterBg = p.Gutter;
 
-        // 时间线取最长日 位置对齐
-        var reference = week.Values.OrderByDescending(r => r.Count).FirstOrDefault() ?? [];
+        // 时间键并集
+        var timeKeys = week.Values
+            .SelectMany(rows => rows)
+            .Select(row => row.StartTime)
+            .Distinct()
+            .OrderBy(TimetableResolver.ToMinutes)
+            .ToList();
 
         var cols = "96," + string.Join(",", Enumerable.Repeat("*", 7));
-        var rowDefs = "Auto," + string.Join(",", Enumerable.Repeat("Auto", Math.Max(0, reference.Count)));
+        var rowDefs = string.Join(",", Enumerable.Repeat("Auto", Math.Max(1, timeKeys.Count)));
 
         // 无边框 底色成列带
-        Border Cell(Control content, int r, int c, Color? bg)
+        Border Cell(Control? content, int r, int c, Color? bg)
         {
             var border = new Border
             {
@@ -165,11 +170,17 @@ public sealed class WeekTimetablePanel : UserControl
 
         // 节次行
         var body = new Grid { ColumnDefinitions = new ColumnDefinitions(cols), RowDefinitions = new RowDefinitions(rowDefs) };
-        for (var i = 0; i < reference.Count; i++)
+        for (var i = 0; i < timeKeys.Count; i++)
         {
-            var refRow = reference[i];
+            var key = timeKeys[i];
+            var keyRows = week.Values.SelectMany(rows => rows).Where(row => row.StartTime == key).ToList();
+            var refRow = keyRows.FirstOrDefault(row => !row.IsBreak) ?? keyRows.FirstOrDefault();
+            if (refRow is null)
+            {
+                continue;
+            }
             var isBreak = refRow.IsBreak;
-            var current = refRow.IsCurrent;
+            var current = keyRows.Any(row => row.IsCurrent && !row.IsBreak);
 
             var gutter = new StackPanel
             {
@@ -178,7 +189,9 @@ public sealed class WeekTimetablePanel : UserControl
                 {
                     new TextBlock
                     {
-                        Text = isBreak ? (refRow.BreakName.Length > 0 ? refRow.BreakName : "课间") : $"第{refRow.Index}节",
+                        Text = isBreak
+                            ? (refRow.BreakName.Length > 0 ? refRow.BreakName : AppUtils.Tr("timetable.btn_break"))
+                            : AppUtils.Tr("schedule.period_n", ("n", refRow.Index)),
                         FontSize = WidgetType.Title,
                         FontWeight = WidgetWeight.Title,
                         Foreground = new SolidColorBrush(current ? accent : textColor),
@@ -201,20 +214,19 @@ public sealed class WeekTimetablePanel : UserControl
                 var dayKey = DayOrder[d];
                 var rows = week.GetValueOrDefault(dayKey) ?? [];
                 var bg = d % 2 == 1 ? bandB : bandA;
-                if (i < rows.Count && !rows[i].IsBreak)
+                var row = rows.FirstOrDefault(item => item.StartTime == key);
+                if (row is not null && !row.IsBreak)
                 {
-                    var row = rows[i];
-                    body.Children.Add(Cell(SubjectCell(row.Subject, row.Teacher, current), i, d + 1, bg));
+                    body.Children.Add(Cell(SubjectCell(row.Subject, row.Teacher, row.IsCurrent), i, d + 1, bg));
                 }
                 else
                 {
-                    // 课间空档 同列带
-                    body.Children.Add(Cell(new TextBlock(), i, d + 1, bg));
+                    body.Children.Add(Cell(null, i, d + 1, bg));
                 }
             }
         }
 
-        if (reference.Count == 0)
+        if (timeKeys.Count == 0)
         {
             body.Children.Add(new TextBlock
             {

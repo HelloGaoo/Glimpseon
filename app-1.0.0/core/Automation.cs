@@ -1335,7 +1335,12 @@ public static class TemplateVars
             var rows = DutyDoc.LoadOrDefault(master.Duty).Rows
                 .Where(r => (r["weekday"]?.GetValue<string>() ?? "") == weekday)
                 .ToList();
-            var parity = ScheduleRules.WeekParityLabel(master, DateOnly.FromDateTime(now))
+            var parity = ScheduleRules.WeekParity(master, DateOnly.FromDateTime(now)) switch
+                {
+                    "odd" => "单周",
+                    "even" => "双周",
+                    _ => null,
+                }
                 ?? rows.Select(r => r["parity"]?.GetValue<string>() ?? "").FirstOrDefault(p => p.Length > 0)
                 ?? "";
             var names = rows

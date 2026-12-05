@@ -1,4 +1,4 @@
-// Glimpseon
+﻿// Glimpseon
 // Copyright (C) 2026 HelloGaoo
 //
 // This program is free software: you can redistribute it and/or modify
@@ -22,6 +22,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -37,15 +38,8 @@ using Glimpseon.Core.Services;
 
 namespace Glimpseon.UI;
 
-public partial class ScheduleWindow : GlimpseonWindow
+public partial class ScheduleWindow : GlimpseonWindow, IWeekScheduleHost
 {
-    // 周日起列 DayOfWeek 同构
-    private static readonly string[] DayOrder =
-        ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-
-    private static readonly string[] WeekdayOrder =
-        ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-
     private static readonly string[] PeriodTypes = ["上课", "课间", "活动"];
     private static readonly string[] Parities = ["单周", "双周"];
 
@@ -75,12 +69,10 @@ public partial class ScheduleWindow : GlimpseonWindow
     }
 
     // 落盘防抖 250ms
-    private DispatcherTimer? _courseSaveDebounce;
     private DispatcherTimer? _dutySaveDebounce;
     private DispatcherTimer? _subjectSaveDebounce;
     private DispatcherTimer? _rosterSaveDebounce;
 
-    private void QueueCourseSave() => PulseTimer(ref _courseSaveDebounce, TimeSpan.FromMilliseconds(250), (_, _) => _course.Save());
     private void QueueDutySave() => PulseTimer(ref _dutySaveDebounce, TimeSpan.FromMilliseconds(250), (_, _) => _duty.Save());
     private void QueueSubjectSave() => PulseTimer(ref _subjectSaveDebounce, TimeSpan.FromMilliseconds(250), (_, _) => _subject.Save());
     private void QueueRosterSave() => PulseTimer(ref _rosterSaveDebounce, TimeSpan.FromMilliseconds(250), (_, _) => _roster.Save());
@@ -93,11 +85,8 @@ public partial class ScheduleWindow : GlimpseonWindow
     private static string Tr(string key, params (string Name, object? Value)[] args) => AppUtils.Tr(key, args);
 
     // 主题笔刷
-    private static IBrush LineBrush => new SolidColorBrush(Colors.Gray, 0.24);
-    private static IBrush HeaderBg => new SolidColorBrush(Colors.Gray, 0.10);
-    private static IBrush CardBg => new SolidColorBrush(Colors.Gray, 0.05);
-    private static IBrush RowHoverBg => new SolidColorBrush(Colors.Gray, 0.055);
-    private static IBrush RowHeadBg => new SolidColorBrush(Colors.Gray, 0.035);
+    private static IBrush LineBrush => new SolidColorBrush(Colors.Gray, 0.12);
+    private static IBrush RowHoverBg => new SolidColorBrush(Colors.Gray, 0.05);
     private static IBrush AccentBrush => new SolidColorBrush(Common.ParseAccentColor(Config.ThemeColor.Value));
     private static IBrush SelCellBg
     {
@@ -130,18 +119,18 @@ public partial class ScheduleWindow : GlimpseonWindow
     private SubjectDoc _subject = new();
 
     // 课表页
-    private StackPanel _courseRowsHost = null!;
-    private readonly List<Border> _courseCells = [];
-    private readonly List<TextBlock> _courseHeadRangeTexts = [];
-    private readonly List<TextBox?[]> _courseDayEditors = [];
+    private WeekScheduleView? _weekView;
+    private WeekPlanView? _weekPlan;
+    private DateOnly _courseViewMonday;
     private int _courseSelRow = -1;
     private int _courseSelCol = -1;
     private TextBlock _courseInfo = null!;
-    private TextBlock _courseStatus = null!;
-    private Control _courseTableEmpty = null!;
-    private WrapPanel _subjectFlow = null!;
-    private DispatcherTimer? _subjectFlowDebounce;
-    private ComboBox _sourceCombo = null!;
+    private StackPanel _courseNormalPanel = null!;
+    private CheckBox _courseAutoAdvance = null!;
+    private bool _autoAdvance = true;
+    private ListBox _subjectList = null!;
+    private bool _subjectListSyncing;
+    private Button? _courseClearButton;
     private Border _courseEditorCard = null!;
     private Control _courseEditorEmpty = null!;
     private StackPanel _courseEditorHost = null!;
@@ -149,9 +138,10 @@ public partial class ScheduleWindow : GlimpseonWindow
     private TextBlock _linkagePathLabel = null!;
     private ListBox _linkageTable = null!;
     private TextBlock? _courseCaption;
-    // 单双周切换组
-    private StackPanel? _courseWeekSwitch;
     private Control? _courseCommandBar;
+    private TextBlock? _courseWeekLabel;
+    private TextBlock? _courseWeekRange;
+    private Button? _courseTodayButton;
     private readonly LinkageBridge _ciBridge = new();
     private readonly ClassWidgetsBridge _cwBridge = new();
     private LinkageBridgeBase? _activeBridge;
@@ -164,6 +154,9 @@ public partial class ScheduleWindow : GlimpseonWindow
     private readonly List<TextBlock> _timeBlockTexts = [];
     private StackPanel? _typeRadios;
     private TextBox _titleBox = null!;
+    private ComboBox _timeDefaultSubjectCombo = null!;
+    private CheckBox _timeHideDefaultCheck = null!;
+    private CheckBox _cellEnabledCheck = null!;
     private DispatcherTimer? _titleDebounce;
     private Canvas? _timeCanvas;
     private ScrollViewer? _timeScroll;
@@ -183,6 +176,11 @@ public partial class ScheduleWindow : GlimpseonWindow
     private int _dragIdx = -1;
     private double _dragY0;
     private int _dragOrigB;
+    private int _blockDragIdx = -1;
+    private double _blockDragY0;
+    private int _blockDragStart;
+    private int _blockDragEnd;
+    private bool _blockDragActive;
     private DispatcherTimer? _timeMsgTimer;
     // 时间轴 min→px 1.8 留白62
     private double _timeScale = 1.8;
@@ -320,13 +318,547 @@ public partial class ScheduleWindow : GlimpseonWindow
     private TimetableDoc _followTimetable = new();
     private CourseDoc _followCourse = new();
 
-    // 档案页
-    private StackPanel _mastersHost = null!;
-    private StackPanel _profileSummary = null!;
-    private Button _addMasterBtn = null!;
-    private MenuItem _importMasterBtn = null!;
+    private TextBlock? _profileToolbarName;
+    private Button? _profileButton;
+    private ListBox? _profileList;
+    private bool _profileListSyncing;
+    private readonly Dictionary<string, (TextBlock Label, Button Button)> _subButtons = [];
+
+    /// <summary>当前页面分档案名</summary>
+    private string SubProfileName(string type) => type switch
+    {
+        "course" => _master.Course,
+        "timetable" => _master.Timetable,
+        "duty" => _master.Duty,
+        "roster" => _master.Roster,
+        _ => _master.Subject,
+    };
+
+    /// <summary>分档案按钮</summary>
+    private Button MakeSubProfileButton(string type)
+    {
+        var label = new TextBlock
+        {
+            Text = SubButtonLabel(type),
+            FontSize = ScheduleTypography.Body,
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = 150,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        content.Children.Add(FAIcons.IconCenter(FASymbol.Folder, 13));
+        if (type == "course")
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = Tr("schedule.default_course_short"),
+                FontSize = ScheduleTypography.Meta,
+                Opacity = 0.55,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        content.Children.Add(label);
+        content.Children.Add(FAIcons.IconCenter(FASymbol.ChevronDown, 9));
+        var btn = new Button
+        {
+            Content = content,
+            MinHeight = 32,
+            Padding = new Thickness(10, 0, 10, 0),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Flyout = BuildSubProfileMenu(type),
+        };
+        if (type == "course")
+        {
+            ToolTip.SetTip(btn, Tr("schedule.default_course_hint"));
+        }
+        _subButtons[type] = (label, btn);
+        return btn;
+    }
+
+    private MenuFlyout BuildSubProfileMenu(string type)
+    {
+        var menu = new MenuFlyout();
+        var current = SubProfileName(type);
+        if (type == "course")
+        {
+            // 空课表收进更多
+            var all = ScheduleStore.ListSubs(type);
+            var visible = VisibleCourseNames(all, current);
+            foreach (var name in visible)
+            {
+                var pick = name;
+                var item = new MenuItem
+                {
+                    Header = name,
+                    FontSize = ScheduleTypography.Body,
+                    Icon = name == current ? FAIcons.Icon(FASymbol.Checkmark, 13) : null,
+                };
+                item.Click += (_, _) => BindSub(_master.Name, type, pick);
+                menu.Items.Add(item);
+            }
+            var hidden = all.Where(name => !visible.Contains(name)).ToList();
+            if (hidden.Count > 0)
+            {
+                var more = new MenuItem
+                {
+                    Header = Tr("schedule.more_courses"),
+                    Icon = FAIcons.Icon(FASymbol.More, 13),
+                    FontSize = ScheduleTypography.Body,
+                };
+                foreach (var name in hidden)
+                {
+                    var pick = name;
+                    var item = new MenuItem { Header = name, FontSize = ScheduleTypography.Body };
+                    item.Click += (_, _) => BindSub(_master.Name, type, pick);
+                    more.Items.Add(item);
+                }
+                menu.Items.Add(more);
+            }
+            menu.Items.Add(new Separator());
+            var manage = new MenuItem
+            {
+                Header = Tr("schedule.manage_courses"),
+                Icon = FAIcons.Icon(FASymbol.Settings, 13),
+                FontSize = ScheduleTypography.Body,
+            };
+            var add = new MenuItem { Header = Tr("schedule.sub_new"), Icon = FAIcons.Icon(FASymbol.Add, 13), FontSize = ScheduleTypography.Body };
+            add.Click += (_, _) => CreateSubFor(_master.Name, type);
+            manage.Items.Add(add);
+            var rename = new MenuItem { Header = Tr("schedule.profile_rename"), Icon = FAIcons.Icon(FASymbol.Edit, 13), FontSize = ScheduleTypography.Body, IsEnabled = current.Length > 0 };
+            rename.Click += (_, _) => RenameSub(type, current);
+            manage.Items.Add(rename);
+            var copy = new MenuItem { Header = Tr("schedule.profile_copy"), Icon = FAIcons.Icon(FASymbol.Copy, 13), FontSize = ScheduleTypography.Body, IsEnabled = current.Length > 0 };
+            copy.Click += (_, _) =>
+            {
+                ScheduleStore.CopySub(type, current);
+                AfterSubChanged();
+            };
+            manage.Items.Add(copy);
+            var delete = new MenuItem
+            {
+                Header = Tr("schedule.profile_delete"),
+                Icon = FAIcons.Icon(FASymbol.Delete, 13),
+                FontSize = ScheduleTypography.Body,
+                IsEnabled = current.Length > 0 && all.Count > 1,
+            };
+            delete.Click += (_, _) => DeleteSub(type, current);
+            manage.Items.Add(delete);
+            manage.Items.Add(new Separator());
+            var import = new MenuItem { Header = Tr("schedule.sub_import"), Icon = FAIcons.Icon(FASymbol.Import, 13), FontSize = ScheduleTypography.Body };
+            import.Click += (_, _) => ImportSubTo(_master.Name, type);
+            manage.Items.Add(import);
+            menu.Items.Add(manage);
+            return menu;
+        }
+        foreach (var name in ScheduleStore.ListSubs(type))
+        {
+            var pick = name;
+            var item = new MenuItem
+            {
+                Header = name,
+                FontSize = ScheduleTypography.Body,
+                Icon = name == current ? FAIcons.Icon(FASymbol.Checkmark, 13) : null,
+            };
+            item.Click += (_, _) => BindSub(_master.Name, type, pick);
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new Separator());
+        var addSub = new MenuItem { Header = Tr("schedule.sub_new"), Icon = FAIcons.Icon(FASymbol.Add, 13), FontSize = ScheduleTypography.Body };
+        addSub.Click += (_, _) => CreateSubFor(_master.Name, type);
+        menu.Items.Add(addSub);
+        var renameSub = new MenuItem { Header = Tr("schedule.profile_rename"), Icon = FAIcons.Icon(FASymbol.Edit, 13), FontSize = ScheduleTypography.Body, IsEnabled = current.Length > 0 };
+        renameSub.Click += (_, _) => RenameSub(type, current);
+        menu.Items.Add(renameSub);
+        var copySub = new MenuItem { Header = Tr("schedule.profile_copy"), Icon = FAIcons.Icon(FASymbol.Copy, 13), FontSize = ScheduleTypography.Body, IsEnabled = current.Length > 0 };
+        copySub.Click += (_, _) =>
+        {
+            ScheduleStore.CopySub(type, current);
+            AfterSubChanged();
+        };
+        menu.Items.Add(copySub);
+        var deleteSub = new MenuItem
+        {
+            Header = Tr("schedule.profile_delete"),
+            Icon = FAIcons.Icon(FASymbol.Delete, 13),
+            FontSize = ScheduleTypography.Body,
+            IsEnabled = current.Length > 0 && ScheduleStore.ListSubs(type).Count > 1,
+        };
+        deleteSub.Click += (_, _) => DeleteSub(type, current);
+        menu.Items.Add(deleteSub);
+        menu.Items.Add(new Separator());
+        var importSub = new MenuItem { Header = Tr("schedule.sub_import"), Icon = FAIcons.Icon(FASymbol.Import, 13), FontSize = ScheduleTypography.Body };
+        importSub.Click += (_, _) => ImportSubTo(_master.Name, type);
+        menu.Items.Add(importSub);
+        return menu;
+    }
+
+    /// <summary>可见课表</summary>
+    private List<string> VisibleCourseNames(IReadOnlyList<string> all, string current)
+    {
+        var referenced = new HashSet<string>(
+            _master.Courses.Select(c => c["course"]?.GetValue<string>() ?? ""));
+        var list = new List<string>();
+        foreach (var name in all)
+        {
+            if (name == current || referenced.Contains(name) || CourseHasContent(CourseDoc.LoadOrDefault(name)))
+            {
+                list.Add(name);
+            }
+        }
+        return list;
+    }
+
+    private static bool CourseHasContent(CourseDoc doc)
+    {
+        foreach (var (_, row) in doc.Courses)
+        {
+            foreach (var (_, value) in row)
+            {
+                if ((value?.GetValue<string>() ?? "").Length > 0)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void RefreshSubProfileButtons()
+    {
+        foreach (var (type, (label, button)) in _subButtons)
+        {
+            label.Text = SubButtonLabel(type);
+            button.Flyout = BuildSubProfileMenu(type);
+        }
+    }
+
+    /// <summary>分档案按钮文案</summary>
+    private string SubButtonLabel(string type)
+    {
+        var name = SubProfileName(type);
+        if (type == "course" && name.Length > 0 &&
+            !CourseHasContent(CourseDoc.LoadOrDefault(name)))
+        {
+            return $"{name}（{Tr("schedule.empty_course_short")}）";
+        }
+        return name;
+    }
+
+    /// <summary>档案工具栏</summary>
+    private void BuildProfileToolbar()
+    {
+        var openBtn = MakeTextToolButton(FAIcons.IconCenter(FASymbol.Document, 13), _master.Name, () => { });
+        _profileToolbarName = ((StackPanel)openBtn.Content!).Children.OfType<TextBlock>().FirstOrDefault();
+        ToolTip.SetTip(openBtn, Tr("schedule.profile_manage"));
+        openBtn.Flyout = BuildProfileFlyout();
+        _profileButton = openBtn;
+        ProfileToolbar.Children.Add(openBtn);
+
+        var saveBtn = MakeTextToolButton(FAIcons.GlyphCenter(AppIcons.Save, 13), Tr("schedule.profile_save"), SaveAllDocs);
+        ToolTip.SetTip(saveBtn, Tr("schedule.profile_save_tip"));
+        ProfileToolbar.Children.Add(saveBtn);
+
+        var ioBtn = MakeTextToolButton(FAIcons.IconCenter(FASymbol.Download, 13), Tr("schedule.profile_io"), () => { });
+        ioBtn.Flyout = MakeMenu(
+            (FAIcons.IconCenter(FASymbol.Download, 14), Tr("schedule.profile_import"), OnImportMaster),
+            (FAIcons.IconCenter(FASymbol.Save, 14), Tr("schedule.profile_export"), () => ExportMaster(_master.Name)),
+            (FAIcons.IconCenter(FASymbol.Folder, 14), Tr("schedule.open_folder"), OnOpenFolder));
+        ProfileToolbar.Children.Add(ioBtn);
+    }
+
+    private Flyout BuildProfileFlyout()
+    {
+        var host = new StackPanel { Spacing = 8, Width = 296 };
+        host.Children.Add(new TextBlock
+        {
+            Text = Tr("schedule.profile_manage"),
+            FontSize = ScheduleTypography.Body,
+            FontWeight = FontWeight.SemiBold,
+        });
+        host.Children.Add(MakeFieldLabel(Tr("timetable.profile_source")));
+        var sourceCombo = MakeSourceCombo();
+        host.Children.Add(sourceCombo);
+        var followItem = Config.ProfileSource.Value is "classisland" or "classwidgets"
+            ? FollowItemOf(_master.Name)
+            : null;
+        if (followItem is not null)
+        {
+            var follow = followItem;
+            var toggle = new ToggleSwitch
+            {
+                IsChecked = follow.Value,
+                OnContent = Tr("schedule.follow_mode_follow"),
+                OffContent = Tr("schedule.follow_mode_edit"),
+            };
+            ToolTip.SetTip(toggle, Tr("schedule.follow_mode"));
+            toggle.IsCheckedChanged += (_, _) =>
+            {
+                var wantFollow = toggle.IsChecked == true;
+                if (follow.Value == wantFollow)
+                {
+                    return;
+                }
+                follow.Value = wantFollow;
+                if (!wantFollow)
+                {
+                    PersistFollowSnapshot();
+                }
+                AfterSubChanged();
+                ApplySourceMode(Config.ProfileSource.Value);
+            };
+            host.Children.Add(MakeField(Tr("schedule.follow_mode"), toggle));
+        }
+        host.Children.Add(new Separator { Margin = new Thickness(0, 2, 0, 0) });
+        _profileList = new ListBox
+        {
+            MaxHeight = 280,
+            ItemTemplate = new FuncDataTemplate<string>(
+                (name, _) => name is null ? new Control() : BuildProfileRow(name),
+                true),
+        };
+        _profileList.SelectionChanged += OnProfileListSelectionChanged;
+        host.Children.Add(_profileList);
+        var ops = new WrapPanel { Orientation = Orientation.Horizontal };
+        var addBtn = MakeSmallButton(Tr("schedule.profile_add"), () =>
+        {
+            OnAddMaster();
+            RefreshProfileList();
+        });
+        addBtn.IsVisible = Config.ProfileSource.Value == "Glimpseon";
+        addBtn.Margin = new Thickness(0, 0, 6, 6);
+        var folderBtn = MakeSmallButton(Tr("schedule.open_folder"), OnOpenFolder);
+        folderBtn.Margin = new Thickness(0, 0, 6, 6);
+        ops.Children.Add(addBtn);
+        ops.Children.Add(folderBtn);
+        host.Children.Add(ops);
+        RefreshProfileList();
+        return new Flyout
+        {
+            Placement = PlacementMode.BottomEdgeAlignedRight,
+            Content = new Border { Padding = new Thickness(14, 12, 14, 10), Child = host },
+        };
+    }
+
+    private Control BuildProfileRow(string name)
+    {
+        var row = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            MinHeight = 34,
+        };
+        var label = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        label.Children.Add(new TextBlock
+        {
+            Text = name,
+            FontSize = ScheduleTypography.Body,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (name == ActiveMasterItem().Value)
+        {
+            var accent = Common.ParseAccentColor(Config.ThemeColor.Value);
+            label.Children.Add(new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(38, accent.R, accent.G, accent.B)),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(6, 1, 6, 1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = Tr("schedule.profile_in_use"),
+                    FontSize = 10,
+                    Foreground = AccentBrush,
+                },
+            });
+        }
+        row.Children.Add(label);
+        var more = new Button
+        {
+            Content = FAIcons.Icon(FASymbol.More, 14),
+            Width = 26,
+            Height = 26,
+            Padding = new Thickness(0),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+        };
+        var menu = new MenuFlyout();
+        var rename = new MenuItem { Header = Tr("schedule.profile_rename"), Icon = FAIcons.Icon(FASymbol.Edit, 13) };
+        rename.Click += (_, _) => RenameMaster(name);
+        var copy = new MenuItem { Header = Tr("schedule.profile_copy"), Icon = FAIcons.Icon(FASymbol.Copy, 13) };
+        copy.Click += (_, _) =>
+        {
+            ScheduleStore.CopyMaster(name);
+            RefreshProfileList();
+        };
+        var export = new MenuItem { Header = Tr("schedule.profile_export"), Icon = FAIcons.Icon(FASymbol.Save, 13) };
+        export.Click += (_, _) => ExportMaster(name);
+        var delete = new MenuItem { Header = Tr("schedule.profile_delete"), Icon = FAIcons.Icon(FASymbol.Delete, 13) };
+        delete.Click += (_, _) => DeleteMaster(name);
+        menu.Items.Add(rename);
+        menu.Items.Add(copy);
+        menu.Items.Add(export);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(delete);
+        more.Flyout = menu;
+        Grid.SetColumn(more, 1);
+        row.Children.Add(more);
+        return row;
+    }
+
+    private void OnProfileListSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_profileListSyncing || _profileList?.SelectedItem is not string name || name.Length == 0)
+        {
+            return;
+        }
+        if (name == ActiveMasterItem().Value)
+        {
+            return;
+        }
+        UseMaster(name);
+    }
+
+    private void RefreshProfileList()
+    {
+        if (_profileToolbarName is not null)
+        {
+            _profileToolbarName.Text = _master.Name;
+        }
+        if (_profileList is null)
+        {
+            return;
+        }
+        _profileListSyncing = true;
+        var names = VisibleMasters();
+        _profileList.ItemsSource = names;
+        _profileList.SelectedItem = names.FirstOrDefault(n => n == ActiveMasterItem().Value);
+        _profileListSyncing = false;
+    }
+
+    /// <summary>保存全部档案</summary>
+    private void SaveAllDocs()
+    {
+        var migrated = ScheduleRules.MigrateLegacyPlanRules(_master);
+        if (migrated > 0)
+        {
+            Log.Info($"[课表窗口] 迁移旧轮换表规则: {migrated} 张课表");
+            _course = CourseDoc.LoadOrDefault(_master.Course);
+            _master = ScheduleStore.LoadMaster(_master.Name);
+        }
+        _master.Save();
+        if (!_linkageMode)
+        {
+            _timetable.Save();
+            _course.Save();
+        }
+        _duty.Save();
+        _subject.Save();
+        _roster.Save();
+        Log.Info("[课表窗口] 已保存全部档案");
+    }
+
+    /// <summary>课表来源选择</summary>
+    private ComboBox MakeSourceCombo()
+    {
+        var combo = new ComboBox { MinWidth = 150, HorizontalAlignment = HorizontalAlignment.Stretch };
+        combo.Items.Add("Glimpseon");
+        combo.Items.Add("ClassIsland");
+        combo.Items.Add("ClassWidgets");
+        // 提供者显示名 重名补 id
+        var pluginProviders = PluginService.ScheduleProviders.ToList();
+        var duplicatedNames = pluginProviders
+            .GroupBy(x => x.Value.Name)
+            .Where(g => g.Count() > 1)
+            .Select(g => g.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var p in pluginProviders)
+        {
+            var label = duplicatedNames.Contains(p.Value.Name)
+                ? $"{p.Value.Name} ({p.Value.PluginId})"
+                : p.Value.Name;
+            combo.Items.Add(label);
+        }
+        var buildSource = Config.ProfileSource.Value ?? "";
+        if (buildSource.StartsWith("plugin:", StringComparison.Ordinal))
+        {
+            var key = buildSource["plugin:".Length..];
+            var pIdx = pluginProviders.FindIndex(x => x.Key == key || x.Value.PluginId == key);
+            combo.SelectedIndex = pIdx >= 0 ? 3 + pIdx : 0;
+        }
+        else
+        {
+            combo.SelectedIndex = buildSource switch
+            {
+                "classisland" => 1,
+                "classwidgets" => 2,
+                _ => 0,
+            };
+        }
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (_blockSync)
+            {
+                return;
+            }
+            string source;
+            var sel = combo.SelectedIndex;
+            if (sel >= 3 && sel - 3 < pluginProviders.Count)
+            {
+                source = "plugin:" + pluginProviders[sel - 3].Key;
+            }
+            else
+            {
+                source = sel switch
+                {
+                    1 => "classisland",
+                    2 => "classwidgets",
+                    _ => "Glimpseon",
+                };
+            }
+            Log.Info($"[课表窗口] 切换档案来源: {source}");
+            Config.ProfileSource.Value = source;
+            SwitchSource(source);
+        };
+        ToolTip.SetTip(combo, Tr("timetable.profile_source"));
+        return combo;
+    }
 
     private Window? OwnerWindow => TopLevel.GetTopLevel(this) as Window;
+
+    /// <summary>弹出消息条</summary>
+    private void Notify(string message, FAInfoBarSeverity severity = FAInfoBarSeverity.Success)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return;
+        }
+        Dispatcher.UIThread.Post(() =>
+        {
+            var bar = new FAInfoBar
+            {
+                Severity = severity,
+                Title = Tr("common.info"),
+                Message = message,
+                IsOpen = true,
+                IsClosable = true,
+            };
+            bar.Closed += (_, _) => ToastHost.Children.Remove(bar);
+            ToastHost.Children.Add(bar);
+            var delay = severity is FAInfoBarSeverity.Warning or FAInfoBarSeverity.Error ? 6000 : 3000;
+            _ = Task.Delay(delay).ContinueWith(_ =>
+                Dispatcher.UIThread.Post(() => bar.IsOpen = false), TaskScheduler.Default);
+        });
+    }
 
     public ScheduleWindow()
     {
@@ -353,7 +885,10 @@ public partial class ScheduleWindow : GlimpseonWindow
 
         SetNavLabels();
         LoadActive();
+        AddHandler(InputElement.PointerMovedEvent, OnBlockMoved, RoutingStrategies.Tunnel, true);
+        AddHandler(InputElement.PointerReleasedEvent, OnBlockReleased, RoutingStrategies.Tunnel, true);
         BuildPages();
+        BuildProfileToolbar();
         UpdateCaptions();
         _navFrame = new FAFrame { IsNavigationStackEnabled = false, NavigationPageFactory = PassThroughNavigationPageFactory.Instance };
         Nav.Content = _navFrame;
@@ -371,6 +906,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         {
             ApplySourceMode(currentSource);
         }
+        Activated += (_, _) => SyncWeekCalibration();
         Log.Debug($"[课表窗口] 就绪 档案={_master.Name} 时段={_timetable.PeriodCount()} 学科={_subject.Rows.Count}");
     }
 
@@ -382,7 +918,6 @@ public partial class ScheduleWindow : GlimpseonWindow
         NavDuty.Content = Tr("schedule.tab_duty");
         NavRoster.Content = Tr("schedule.tab_roster");
         NavSubject.Content = Tr("schedule.tab_subject");
-        NavProfile.Content = Tr("schedule.tab_profile");
     }
 
     private void OnNavSelectionChanged(object? sender, FANavigationViewSelectionChangedEventArgs e)
@@ -435,13 +970,39 @@ public partial class ScheduleWindow : GlimpseonWindow
         ScheduleStore.EnsureDefaults();
         var item = ActiveMasterItem();
         _master = ScheduleStore.LoadMaster(item.Value);
-        _master.RepairBindings();
+        var repaired = _master.RepairBindings();
+        ScheduleStore.EnsureMigrated(_master);
+        if (repaired)
+        {
+            _master.Save();
+        }
         _timetable = TimetableDoc.LoadOrDefault(_master.Timetable);
         _course = CourseDoc.LoadOrDefault(_master.Course);
         _duty = DutyDoc.LoadOrDefault(_master.Duty);
         _subject = SubjectDoc.LoadOrDefault(_master.Subject);
         _roster = RosterDoc.LoadOrDefault(_master.Roster);
+        _courseViewMonday = TimetableResolver.MondayOf(DateOnly.FromDateTime(AppUtils.PreciseNow()));
         Log.Info($"[课表窗口] 切到总档案: {_master.Name} 来源={Config.ProfileSource.Value} 课表={_master.Course} 时间表={_master.Timetable} 值周表={_master.Duty} 学科={_master.Subject} 花名册={_master.Roster}");
+    }
+
+    /// <summary>同步开学日期</summary>
+    private void SyncWeekCalibration()
+    {
+        if (_master.Name.Length == 0)
+        {
+            return;
+        }
+        var fresh = ScheduleStore.LoadMaster(_master.Name);
+        if (fresh.WeekStart == _master.WeekStart &&
+            fresh.WeekOffsets.SequenceEqual(_master.WeekOffsets))
+        {
+            return;
+        }
+        _master.WeekStart = fresh.WeekStart;
+        _master.WeekOffsets = fresh.WeekOffsets;
+        RefreshCourseTable();
+        UpdateCaptions();
+        Log.Info($"[课表窗口] 同步开学日期: {_master.WeekStart}");
     }
 
     // 页面构建
@@ -455,15 +1016,15 @@ public partial class ScheduleWindow : GlimpseonWindow
         _pages["duty"] = BuildDutyPage();
         _pages["roster"] = BuildRosterPage();
         _pages["subject"] = BuildSubjectPage();
-        _pages["profile"] = BuildProfilePage();
     }
 
     /// <summary>页标题</summary>
     private static TextBlock PageTitle(string text) => new()
     {
         Text = text,
-        FontSize = 22,
-        FontWeight = FontWeight.Medium,
+        FontSize = ScheduleTypography.PageTitle,
+        FontWeight = FontWeight.SemiBold,
+        VerticalAlignment = VerticalAlignment.Center,
     };
 
     private static Border MakeCard(Control content, Thickness? padding = null)
@@ -481,9 +1042,9 @@ public partial class ScheduleWindow : GlimpseonWindow
         {
             BorderBrush = LineBrush,
             BorderThickness = new Thickness(0, 0, 1, 1),
-            Background = header ? HeaderBg : Brushes.Transparent,
-            Padding = new Thickness(8, 4, 8, 4),
-            MinHeight = 38,
+            Background = Brushes.Transparent,
+            Padding = new Thickness(10, 5, 10, 5),
+            MinHeight = 36,
             Child = content,
             Tag = (row, col),
         };
@@ -502,10 +1063,10 @@ public partial class ScheduleWindow : GlimpseonWindow
     private static TextBlock CellText(string text, bool header = false) => new()
     {
         Text = text,
-        FontSize = 12.5,
+        FontSize = ScheduleTypography.Body,
         FontWeight = header ? FontWeight.SemiBold : FontWeight.Normal,
-        Opacity = header ? 0.85 : 1,
-        TextAlignment = TextAlignment.Center,
+        Opacity = header ? 0.8 : 1,
+        TextAlignment = TextAlignment.Left,
         VerticalAlignment = VerticalAlignment.Center,
         TextTrimming = TextTrimming.CharacterEllipsis,
     };
@@ -513,7 +1074,7 @@ public partial class ScheduleWindow : GlimpseonWindow
     private static TextBox CellEdit(string text, string? watermark = null) => new()
     {
         Text = text,
-        FontSize = 12.5,
+        FontSize = ScheduleTypography.Body,
         MinHeight = 28,
         Padding = new Thickness(6, 2, 6, 2),
         BorderThickness = new Thickness(0),
@@ -544,7 +1105,7 @@ public partial class ScheduleWindow : GlimpseonWindow
             var (r, c) = ((int, int))b.Tag!;
             b.Background = r == selRow
                 ? (c == selCol ? SelCellBg : SelRowBg)
-                : (c == 0 ? RowHeadBg : Brushes.Transparent);
+                : Brushes.Transparent;
             b.BorderBrush = LineBrush;
             b.BorderThickness = new Thickness(0, 0, 1, 1);
         }
@@ -554,11 +1115,14 @@ public partial class ScheduleWindow : GlimpseonWindow
     {
         var btn = new Button
         {
-            Content = FAIcons.Icon(symbol, 14),
-            Width = 30,
-            Height = 30,
+            Content = FAIcons.Icon(symbol, 15),
+            Width = 32,
+            Height = 32,
             Padding = new Thickness(0),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
         };
         ToolTip.SetTip(btn, tip);
         btn.Click += (_, _) => action();
@@ -569,11 +1133,14 @@ public partial class ScheduleWindow : GlimpseonWindow
     {
         var btn = new Button
         {
-            Content = FAIcons.Glyph(glyph, 14),
-            Width = 30,
-            Height = 30,
+            Content = FAIcons.Glyph(glyph, 15),
+            Width = 32,
+            Height = 32,
             Padding = new Thickness(0),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
         };
         ToolTip.SetTip(btn, tip);
         btn.Click += (_, _) => action();
@@ -585,9 +1152,13 @@ public partial class ScheduleWindow : GlimpseonWindow
         var btn = new Button
         {
             Content = text,
-            Height = 30,
-            Padding = new Thickness(12, 0, 12, 0),
-            FontSize = 12,
+            FontSize = ScheduleTypography.Body,
+            MinHeight = 32,
+            Padding = new Thickness(10, 0, 10, 0),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
         };
         if (action is not null)
         {
@@ -604,7 +1175,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         RefreshDutyTable();
         RefreshRosterTable();
         RefreshSubjectTable();
-        RebuildSubjectFlow();
+        RebuildSubjectList();
         if (_adjustGridHost is not null)
         {
             RefreshAdjustGrid();
@@ -617,20 +1188,22 @@ public partial class ScheduleWindow : GlimpseonWindow
     /// <summary>文本工具钮 透明底</summary>
     private static Button MakeTextToolButton(Control? icon, string label, Action onClick)
     {
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
         if (icon is not null)
         {
             content.Children.Add(icon);
         }
-        content.Children.Add(new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        content.Children.Add(new TextBlock { Text = label, FontSize = ScheduleTypography.Body, VerticalAlignment = VerticalAlignment.Center });
         var btn = new Button
         {
             Content = content,
-            Padding = new Thickness(8, 5, 8, 5),
+            MinHeight = 32,
+            Padding = new Thickness(10, 0, 10, 0),
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
         };
         btn.Click += (_, _) => onClick();
         return btn;
@@ -641,11 +1214,15 @@ public partial class ScheduleWindow : GlimpseonWindow
     {
         var btn = new Button
         {
-            Content = FAIcons.IconCenter(symbol, 13),
-            Padding = new Thickness(7, 5, 7, 5),
+            Content = FAIcons.IconCenter(symbol, 14),
+            Width = 32,
+            Height = 32,
+            Padding = new Thickness(0),
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
         };
         ToolTip.SetTip(btn, tip);
         btn.Click += (_, _) => onClick();
@@ -672,7 +1249,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         MenuFlyout? more = null,
         Control? first = null)
     {
-        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         if (first is not null)
         {
             left.Children.Add(first);
@@ -696,12 +1273,16 @@ public partial class ScheduleWindow : GlimpseonWindow
             more.Placement = PlacementMode.BottomEdgeAlignedRight;
             var moreBtn = new Button
             {
-                Content = FAIcons.Icon(FASymbol.More, 14),
-                Padding = new Thickness(8, 5, 8, 5),
+                Content = FAIcons.Icon(FASymbol.More, 15),
+                Width = 32,
+                Height = 32,
+                Padding = new Thickness(0),
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Right,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
                 Flyout = more,
             };
             ToolTip.SetTip(moreBtn, Tr("schedule.sub_more"));
@@ -714,12 +1295,12 @@ public partial class ScheduleWindow : GlimpseonWindow
     /// <summary>空态叠层</summary>
     private static StackPanel MakeEmptyState(string text, FASymbol symbol)
     {
-        var icon = FAIcons.Icon(symbol, 26);
-        icon.Opacity = 0.22;
+        var icon = FAIcons.Icon(symbol, 28);
+        icon.Opacity = 0.18;
         icon.HorizontalAlignment = HorizontalAlignment.Center;
         return new StackPanel
         {
-            Spacing = 10,
+            Spacing = 12,
             // 不拦截滚动
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -731,7 +1312,7 @@ public partial class ScheduleWindow : GlimpseonWindow
                 new TextBlock
                 {
                     Text = text,
-                    FontSize = 12.5,
+                    FontSize = ScheduleTypography.Body,
                     Opacity = 0.45,
                     TextWrapping = TextWrapping.Wrap,
                     TextAlignment = TextAlignment.Center,
@@ -760,34 +1341,35 @@ public partial class ScheduleWindow : GlimpseonWindow
     /// <summary>整页骨架</summary>
     private static Grid MakePage(string title, Control? subtitle, Control? commands, string rightTitle, Control left, Control? right = null)
     {
-        var head = new StackPanel { Spacing = 2 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
         head.Children.Add(PageTitle(title));
         if (subtitle is not null)
         {
+            subtitle.VerticalAlignment = VerticalAlignment.Center;
             head.Children.Add(subtitle);
         }
         Grid.SetColumnSpan(head, 3);
         var root = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,20,320"),
+            ColumnDefinitions = new ColumnDefinitions("*,16,300"),
             RowDefinitions = new RowDefinitions("Auto,Auto,*"),
-            Margin = new Thickness(24, 4, 24, 16),
+            Margin = new Thickness(20, 12, 20, 14),
             Children = { head },
         };
         if (commands is not null)
         {
             // 光学对齐
-            commands.Margin = new Thickness(-8, 8, 0, 8);
+            commands.Margin = new Thickness(-8, 4, 0, 8);
             Grid.SetRow(commands, 1);
             root.Children.Add(commands);
         }
         var rightHead = new TextBlock
         {
             Text = rightTitle,
-            FontSize = 13,
+            FontSize = ScheduleTypography.SectionTitle,
             FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 8, 0, 8),
+            Margin = new Thickness(0, 6, 0, 6),
         };
         Grid.SetRow(rightHead, 1);
         Grid.SetColumn(rightHead, 2);
@@ -796,7 +1378,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         var rule = new Border
         {
             Width = 1,
-            Background = new SolidColorBrush(Colors.Gray, 0.16),
+            Background = new SolidColorBrush(Colors.Gray, 0.13),
             HorizontalAlignment = HorizontalAlignment.Center,
         };
         Grid.SetColumn(rule, 1);
@@ -813,17 +1395,16 @@ public partial class ScheduleWindow : GlimpseonWindow
         return root;
     }
 
-    /// <summary>卡片外框</summary>
+    /// <summary>卡片外框 统一透明 不做分块背景</summary>
     private static Border MakeCardFrame(Control content) => new()
     {
         CornerRadius = new CornerRadius(0),
-        BorderThickness = new Thickness(1),
-        BorderBrush = new SolidColorBrush(Colors.Gray, 0.20),
-        Background = Common.MakeCard().Background,
+        BorderThickness = new Thickness(0),
+        Background = Brushes.Transparent,
         Child = content,
     };
 
-    /// <summary>滚动表格 四边线收口</summary>
+    /// <summary>滚动表格 无外框 仅网格线</summary>
     private static Border MakeScrollableTable(Grid header, StackPanel rowsHost)
     {
         var scroll = new ScrollViewer
@@ -837,9 +1418,8 @@ public partial class ScheduleWindow : GlimpseonWindow
         grid.Children.Add(scroll);
         return new Border
         {
-            BorderBrush = LineBrush,
-            BorderThickness = new Thickness(1),
-            Background = CardBg,
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
             Child = grid,
         };
     }
@@ -848,20 +1428,20 @@ public partial class ScheduleWindow : GlimpseonWindow
     private static TextBlock MakeCaption(string text = "") => new()
     {
         Text = text,
-        FontSize = 12,
-        Opacity = 0.6,
+        FontSize = ScheduleTypography.Caption,
+        Opacity = 0.55,
         TextTrimming = TextTrimming.CharacterEllipsis,
     };
 
     /// <summary>操作卡 空态/表单</summary>
     private (Border Card, Control Empty, StackPanel Host, StackPanel Inner) MakeEditorCard()
     {
-        var emptyIcon = FAIcons.Icon(FASymbol.Edit, 24);
-        emptyIcon.Opacity = 0.18;
+        var emptyIcon = FAIcons.Icon(FASymbol.Edit, 26);
+        emptyIcon.Opacity = 0.16;
         emptyIcon.HorizontalAlignment = HorizontalAlignment.Center;
         var empty = new StackPanel
         {
-            Spacing = 8,
+            Spacing = 10,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(16, 0, 16, 0),
@@ -871,10 +1451,10 @@ public partial class ScheduleWindow : GlimpseonWindow
                 new TextBlock
                 {
                     Text = Tr("schedule.editor_empty"),
-                    FontSize = 12.5,
-                    Opacity = 0.42,
+                    FontSize = ScheduleTypography.Body,
+                    Opacity = 0.5,
                     TextWrapping = TextWrapping.Wrap,
-                    MaxWidth = 220,
+                    MaxWidth = 230,
                     TextAlignment = TextAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Center,
                 },
@@ -882,14 +1462,14 @@ public partial class ScheduleWindow : GlimpseonWindow
         };
         // 叠层垂直居中
         var emptyLayer = new Grid { Children = { empty } };
-        var host = new StackPanel { Spacing = 12, IsVisible = false };
+        var host = new StackPanel { Spacing = 14, IsVisible = false };
         var scroll = new ScrollViewer
         {
             Content = host,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Padding = new Thickness(16, 14, 16, 14),
+            Padding = new Thickness(2, 4, 2, 12),
         };
-        var card = MakeCardFrame(new Grid { Children = { scroll, emptyLayer } });
+        var card = new Border { Child = new Grid { Children = { scroll, emptyLayer } } };
         return (card, emptyLayer, host, host);
     }
 
@@ -898,6 +1478,15 @@ public partial class ScheduleWindow : GlimpseonWindow
         empty.IsVisible = !hasSelection;
         host.IsVisible = hasSelection;
     }
+
+    /// <summary>字段小标题</summary>
+    private static TextBlock MakeFieldLabel(string text) => new()
+    {
+        Text = text,
+        FontSize = ScheduleTypography.Caption,
+        FontWeight = FontWeight.SemiBold,
+        Opacity = 0.55,
+    };
 
     /// <summary>Field 式表单行</summary>
     private static StackPanel MakeField(string label, Control control, string? suffix = null)
@@ -909,7 +1498,7 @@ public partial class ScheduleWindow : GlimpseonWindow
             var suffixText = new TextBlock
             {
                 Text = suffix,
-                FontSize = 12,
+                FontSize = ScheduleTypography.Caption,
                 Opacity = 0.6,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(6, 0, 0, 0),
@@ -919,10 +1508,10 @@ public partial class ScheduleWindow : GlimpseonWindow
         }
         return new StackPanel
         {
-            Spacing = 3,
+            Spacing = 4,
             Children =
             {
-                new TextBlock { Text = label, FontSize = 12, Opacity = 0.65 },
+                new TextBlock { Text = label, FontSize = ScheduleTypography.Caption, Opacity = 0.6 },
                 contentRow,
             },
         };
@@ -933,65 +1522,99 @@ public partial class ScheduleWindow : GlimpseonWindow
     private Control BuildCoursePage()
     {
         // 左: 周课表
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions(WeekCols) };
-        header.Children.Add(MakeCell(CellText(Tr("timetable.time_range"), true), 0, 0, header: true));
-        for (var d = 0; d < 7; d++)
-        {
-            header.Children.Add(MakeCell(CellText(Tr($"timetable.{DayOrder[d]}"), true), 0, d + 1, header: true));
-        }
-        _courseRowsHost = new StackPanel();
-        _courseTableEmpty = MakeEmptyState(Tr("schedule.course_empty_hint"), FASymbol.Add);
-        var table = MakeTableStack(MakeScrollableTable(header, _courseRowsHost), _courseTableEmpty);
+        _weekView = new WeekScheduleView(this);
+        _courseViewMonday = TimetableResolver.MondayOf(DateOnly.FromDateTime(AppUtils.PreciseNow()));
+        var table = _weekView;
 
         _courseCaption = MakeCaption();
-        // 状态行 空折叠
-        _courseStatus = new TextBlock { FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 4, 0, 0), IsVisible = false };
-        _courseStatus.PropertyChanged += (_, e) =>
-        {
-            if (e.Property == TextBlock.TextProperty)
-            {
-                _courseStatus.IsVisible = !string.IsNullOrWhiteSpace(_courseStatus.Text);
-            }
-        };
-        // 单双周切换
-        _courseWeekSwitch = new StackPanel
+        var courseTrailing = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 14,
+            Spacing = 4,
             VerticalAlignment = VerticalAlignment.Center,
-            // 右留白 避右栏
-            Margin = new Thickness(8, 0, 16, 0),
-            IsVisible = false,
         };
-        var cmdRow = MakeToolRow(PeriodCommands(), _courseWeekSwitch,
+        courseTrailing.Children.Add(MakeSubProfileButton("course"));
+        courseTrailing.Children.Add(MakeToolButton(FASymbol.Settings,
+            Tr("schedule.default_course_settings"), OnEditDefaultCourse));
+        var newPlanButton = MakeTextToolButton(
+            FAIcons.IconCenter(FASymbol.Calendar, 13), Tr("schedule.plan_new"), OnNewPlanForSelectedDay);
+        ToolTip.SetTip(newPlanButton, Tr("schedule.plan_new_hint"));
+        var cmdRow = MakeToolRow([], courseTrailing,
             MakeMenu(
+                (FAIcons.IconCenter(FASymbol.Delete, 13), Tr("schedule.plan_delete"), () => OnDeletePlanForSelectedDay()),
                 (FAIcons.GlyphCenter(AppIcons.Save, 13), Tr("schedule.course_export_png"), OnExportPng),
-                (FAIcons.IconCenter(FASymbol.Download, 13), Tr("schedule.course_ai_import"), OnAiImport)));
+                (FAIcons.IconCenter(FASymbol.Download, 13), Tr("schedule.course_ai_import"), OnAiImport)),
+            newPlanButton);
         _courseCommandBar = cmdRow;
-        var left = MakeTableArea(table, _courseStatus);
+        var left = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        left.Children.Add(BuildCourseWeekBar());
+        var tableArea = MakeTableArea(table);
+        Grid.SetRow(tableArea, 1);
+        left.Children.Add(tableArea);
 
-        // 右: 选中格编辑
+        // 右: 单元格
         var (editorCard, editorEmpty, editorHost, editorInner) = MakeEditorCard();
         _courseEditorCard = editorCard;
         _courseEditorEmpty = editorEmpty;
         _courseEditorHost = editorHost;
-        _courseInfo = new TextBlock { FontSize = 12, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
-        editorHost.Children.Add(_courseInfo);
-        _subjectFlow = new WrapPanel { Orientation = Orientation.Horizontal };
-        editorHost.Children.Add(MakeField(Tr("schedule.quick_subjects"), _subjectFlow));
-        editorHost.Children.Add(new Separator { Margin = new Thickness(0, 2, 0, 0) });
-        editorHost.Children.Add(new TextBlock
+        _courseNormalPanel = new StackPanel { Spacing = 10 };
+        editorHost.Children.Add(_courseNormalPanel);
+        _courseInfo = new TextBlock
         {
-            Text = Tr("schedule.course_editor_hint"),
-            FontSize = 11,
-            Opacity = 0.45,
+            FontSize = ScheduleTypography.Body,
+            FontWeight = FontWeight.Normal,
             TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.85,
+        };
+        _courseNormalPanel.Children.Add(_courseInfo);
+        var cellOps = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _cellEnabledCheck = new CheckBox
+        {
+            Content = Tr("timetable.cell_enabled"),
+            FontSize = ScheduleTypography.Body,
+            MinHeight = 0,
+            IsVisible = false,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _cellEnabledCheck.IsCheckedChanged += (_, _) => OnCellEnabledChanged();
+        cellOps.Children.Add(_cellEnabledCheck);
+        _courseClearButton = new Button
+        {
+            Content = Tr("schedule.cell_clear"),
+            FontSize = ScheduleTypography.Body,
+            MinHeight = 32,
+            Padding = new Thickness(10, 0, 10, 0),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            IsVisible = false,
+        };
+        _courseClearButton.Click += (_, _) => OnClearCell();
+        cellOps.Children.Add(_courseClearButton);
+        _courseNormalPanel.Children.Add(cellOps);
+        _courseNormalPanel.Children.Add(new Separator { Margin = new Thickness(0, 2, 0, 0) });
+        _courseNormalPanel.Children.Add(MakeFieldLabel(Tr("schedule.quick_subjects")));
+        _subjectList = WeekScheduleView.CreateSubjectList(Subjects);
+        _subjectList.MaxHeight = 440;
+        _subjectList.SelectionChanged += (_, _) => OnSubjectListSelectionChanged();
+        _courseNormalPanel.Children.Add(new ScrollViewer
+        {
+            Content = _subjectList,
+            MaxHeight = 440,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         });
-        ShowEditor(editorEmpty, editorHost, false);
+        ShowEditor(editorEmpty, editorHost, true);
 
         // 联动只读面板
         _linkagePanel = new StackPanel { Spacing = 8, IsVisible = false };
-        _linkagePathLabel = new TextBlock { FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
+        _linkagePathLabel = new TextBlock { FontSize = ScheduleTypography.Caption, Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
         var linkageBtnRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         linkageBtnRow.Children.Add(MakeSmallButton(Tr("timetable.btn_auto_detect"), OnAutoDetect));
         linkageBtnRow.Children.Add(MakeSmallButton(Tr("timetable.btn_select_dir"), OnSelectDataDir));
@@ -1000,7 +1623,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         _linkagePanel.Children.Add(new TextBlock
         {
             Text = Tr("timetable.linkage_readonly"),
-            FontSize = 11,
+            FontSize = ScheduleTypography.Caption,
             Opacity = 0.5,
             TextWrapping = TextWrapping.Wrap,
         });
@@ -1008,18 +1631,125 @@ public partial class ScheduleWindow : GlimpseonWindow
         _linkagePanel.Children.Add(_linkageTable);
         editorInner.Children.Add(_linkagePanel);
 
-        var root = MakePage(Tr("schedule.tab_course"), _courseCaption, cmdRow, Tr("schedule.course_editor_title"), left, editorCard);
-        RebuildSubjectFlow();
+        // 自动跳格
+        _courseAutoAdvance = new CheckBox
+        {
+            Content = Tr("schedule.auto_advance"),
+            FontSize = ScheduleTypography.Body,
+            IsChecked = true,
+            MinHeight = 0,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 10, 2, 0),
+            Opacity = 0.75,
+        };
+        _courseAutoAdvance.IsCheckedChanged += (_, _) => _autoAdvance = _courseAutoAdvance.IsChecked == true;
+        var rightWrap = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
+        rightWrap.Children.Add(editorCard);
+        Grid.SetRow(_courseAutoAdvance, 1);
+        rightWrap.Children.Add(_courseAutoAdvance);
+
+        var root = MakePage(Tr("schedule.tab_course"), _courseCaption, cmdRow, Tr("schedule.course_editor_title"), left, rightWrap);
         RefreshCourseTable();
-        RebuildCourseWeekSwitch();
         return root;
     }
 
+    /// <summary>周导航</summary>
+    private Control BuildCourseWeekBar()
+    {
+        var bar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            Margin = new Thickness(0, 0, 0, 8),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        bar.Children.Add(MakeToolButton(FASymbol.Back, Tr("schedule.week_prev"), () => ShiftCourseWeek(-1)));
+        _courseTodayButton = MakeSmallButton(Tr("schedule.week_today"), GoCurrentWeek);
+        bar.Children.Add(_courseTodayButton);
+        bar.Children.Add(MakeToolButton(FASymbol.Forward, Tr("schedule.week_next"), () => ShiftCourseWeek(1)));
+        _courseWeekLabel = new TextBlock
+        {
+            FontSize = ScheduleTypography.SectionTitle,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
+        };
+        ToolTip.SetTip(_courseWeekLabel, Tr("schedule.week_start_settings_hint"));
+        bar.Children.Add(_courseWeekLabel);
+        _courseWeekRange = new TextBlock
+        {
+            FontSize = ScheduleTypography.Caption,
+            Opacity = 0.55,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        bar.Children.Add(_courseWeekRange);
+        return bar;
+    }
+
+
+    private static string ParityText(string? parity) => parity switch
+    {
+        "odd" => Tr("schedule.week_mode_single"),
+        "even" => Tr("schedule.week_mode_double"),
+        _ => parity ?? "",
+    };
+
+    private void ShiftCourseWeek(int delta)
+    {
+        _courseViewMonday = _courseViewMonday.AddDays(delta * 7);
+        RefreshCourseTable();
+    }
+
+    private void GoCurrentWeek()
+    {
+        _courseViewMonday = TimetableResolver.MondayOf(DateOnly.FromDateTime(AppUtils.PreciseNow()));
+        RefreshCourseTable();
+    }
+
+    private void UpdateCourseWeekBar()
+    {
+        if (_weekPlan is null)
+        {
+            return;
+        }
+        var monday = _weekPlan.Monday;
+        if (_courseWeekLabel is not null)
+        {
+            var parity = ParityText(_weekPlan.Parity);
+            _courseWeekLabel.Text = (_weekPlan.WeekNumber is { } n
+                ? Tr("schedule.rotation_week_chip", ("n", n))
+                : Tr("schedule.week_no_start")) +
+                (parity.Length > 0 ? $" · {parity}" : "");
+        }
+        if (_courseWeekRange is not null)
+        {
+            _courseWeekRange.Text = $"{monday:MM-dd} ~ {monday.AddDays(6):MM-dd}";
+        }
+        if (_courseTodayButton is not null)
+        {
+            var isCurrent = monday == TimetableResolver.MondayOf(DateOnly.FromDateTime(AppUtils.PreciseNow()));
+            _courseTodayButton.IsEnabled = !isCurrent;
+        }
+    }
+
+
+    private static string[] PlanDayLabels() =>
+    [
+        Tr("schedule.plan_every_day"),
+        Tr("schedule.plan_day_mon"),
+        Tr("schedule.plan_day_tue"),
+        Tr("schedule.plan_day_wed"),
+        Tr("schedule.plan_day_thu"),
+        Tr("schedule.plan_day_fri"),
+        Tr("schedule.plan_day_sat"),
+        Tr("schedule.plan_day_sun"),
+    ];
+
+    /// <summary>星期选项值</summary>
+    private static int[] PlanDayValues() => [1, 2, 3, 4, 5, 6, 0];
+
     /// <summary>非课间/活动行索引</summary>
-    private List<int> NonBreakIndices() =>
-        Enumerable.Range(0, _timetable.Periods.Count)
-            .Where(i => PeriodField(_timetable.Periods[i], "type") is not ("课间" or "活动"))
-            .ToList();
+    private List<int> NonBreakIndices() => _timetable.ClassPeriods().Select(p => p.Index).ToList();
 
     // 导出 PNG / AI 导入
 
@@ -1049,12 +1779,12 @@ public partial class ScheduleWindow : GlimpseonWindow
             }
             await using var stream = await file.OpenWriteAsync();
             bmp.Save(stream, new PngBitmapEncoderOptions());
-            _courseStatus.Text = Tr("schedule.png_done");
+            Notify(Tr("schedule.png_done"));
             Log.Info("[课表窗口] 已导出课表 PNG");
         }
         catch (Exception e)
         {
-            _courseStatus.Text = Tr("schedule.png_failed", ("msg", e.Message));
+            Notify(Tr("schedule.png_failed", ("msg", e.Message)), FAInfoBarSeverity.Error);
             Log.Warning($"[课表窗口] 导出 PNG 失败: {e.Message}");
         }
     }
@@ -1087,7 +1817,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         grid.Children.Add(headCell(Tr("timetable.period"), 0));
         for (var d = 0; d < 7; d++)
         {
-            grid.Children.Add(headCell(Tr($"timetable.{DayOrder[d]}"), d + 1));
+            grid.Children.Add(headCell(Tr($"timetable.{TimetableScheduleProvider.DisplayDayOrder[d]}"), d + 1));
         }
         for (var r = 0; r < nb.Count; r++)
         {
@@ -1105,7 +1835,7 @@ public partial class ScheduleWindow : GlimpseonWindow
             grid.Children.Add(rowHead);
             for (var d = 0; d < 7; d++)
             {
-                var dayKey = DayOrder[d];
+                var dayKey = TimetableScheduleProvider.DisplayDayOrder[d];
                 var rows = week.GetValueOrDefault(dayKey) ?? [];
                 var subjects = rows.Where(x => !x.IsBreak).ToList();
                 var subject = r < subjects.Count ? subjects[r].Subject : "";
@@ -1133,7 +1863,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         }
         if (!AiService.Ready)
         {
-            _courseStatus.Text = Tr("schedule.ai_no_config");
+            Notify(Tr("schedule.ai_no_config"), FAInfoBarSeverity.Warning);
             return;
         }
         try
@@ -1149,20 +1879,20 @@ public partial class ScheduleWindow : GlimpseonWindow
             }
             if (text.Trim().Length == 0)
             {
-                _courseStatus.Text = Tr("schedule.ai_clip_empty");
+                Notify(Tr("schedule.ai_clip_empty"), FAInfoBarSeverity.Warning);
                 return;
             }
             if (!await Common.Confirm(this, Tr("schedule.ai_confirm_title"), Tr("schedule.ai_confirm_desc")))
             {
                 return;
             }
-            _courseStatus.Text = Tr("schedule.ai_parsing");
+            Notify(Tr("schedule.ai_parsing"), FAInfoBarSeverity.Informational);
             const string system = "你是课程表解析器。把用户提供的课表文本解析为 JSON 对象。键为 monday/tuesday/wednesday/thursday/friday/saturday/sunday 中出现的星期; 值为字符串数组, 顺序对应该天逐节科目名 (空节用 \"\")。只输出 JSON 本体, 不要解释或代码块标记。";
             const int maxChars = 6000;
             var result = await AiService.ChatAsync(text.Length > maxChars ? text[..maxChars] : text, system);
             if (!result.Ok)
             {
-                _courseStatus.Text = Tr("schedule.ai_failed", ("msg", result.Error));
+                Notify(Tr("schedule.ai_failed", ("msg", result.Error)), FAInfoBarSeverity.Error);
                 return;
             }
             var content = result.Content.Trim();
@@ -1178,35 +1908,41 @@ public partial class ScheduleWindow : GlimpseonWindow
             var end = content.LastIndexOf('}');
             if (start < 0 || end <= start || JsonNode.Parse(content[start..(end + 1)]) is not JsonObject obj)
             {
-                _courseStatus.Text = Tr("schedule.ai_bad_json");
+                Notify(Tr("schedule.ai_bad_json"), FAInfoBarSeverity.Error);
                 return;
             }
-            var nb = NonBreakIndices();
+            var periods = _timetable.ClassPeriods();
+            var target = CourseDoc.LoadOrDefault(_master.Course);
+            if (target.Timetable.Length == 0)
+            {
+                target.Timetable = _master.Timetable;
+            }
             var filled = 0;
             foreach (var (dayKey, node) in obj)
             {
-                if (node is not JsonArray arr || !DayOrder.Contains(dayKey))
+                if (node is not JsonArray arr || !TimetableResolver.DayOrder.Contains(dayKey))
                 {
                     continue;
                 }
-                for (var i = 0; i < arr.Count && i < nb.Count; i++)
+                for (var i = 0; i < arr.Count && i < periods.Count; i++)
                 {
                     var subject = arr[i]?.ToString()?.Trim() ?? "";
-                    _course.SetCell(nb[i], dayKey, subject);
+                    target.SetCell(periods[i].Id, dayKey, _subject.ResolveId(subject));
                     if (subject.Length > 0)
                     {
                         filled++;
                     }
                 }
             }
-            _course.Save();
+            target.Save();
+            _course = target;
             RefreshCourseTable();
-            _courseStatus.Text = Tr("schedule.ai_done", ("n", filled));
+            Notify(Tr("schedule.ai_done", ("n", filled)));
             Log.Info($"[课表窗口] AI 导入: {filled} 格");
         }
         catch (Exception e)
         {
-            _courseStatus.Text = Tr("schedule.ai_exception", ("msg", e.Message));
+            Notify(Tr("schedule.ai_exception", ("msg", e.Message)), FAInfoBarSeverity.Error);
             Log.Warning($"[课表窗口] AI 导入失败: {e.Message}");
         }
     }
@@ -1214,347 +1950,711 @@ public partial class ScheduleWindow : GlimpseonWindow
     private static string PeriodField(JsonObject p, string key) =>
         p[key]?.GetValue<string>() ?? "";
 
-    /// <summary>标题行单双周切换</summary>
-    private void RebuildCourseWeekSwitch()
-    {
-        if (_courseWeekSwitch is null)
-        {
-            return;
-        }
-        _courseWeekSwitch.Children.Clear();
-        var single = WeekCourseOf(_master, 1);
-        var dual = WeekCourseOf(_master, 2);
-        var doubleWeek = dual.Length > 0;
-        _courseWeekSwitch.IsVisible = doubleWeek && !_linkageMode;
-        if (!_courseWeekSwitch.IsVisible)
-        {
-            return;
-        }
+    // 计划管理
 
-        var viewingDual = _course.Name == dual;
-        // 勾=双周表
-        var chkDual = new CheckBox
+    public bool IsReadOnly => _linkageMode;
+
+    public WeekPlanView View => _weekPlan ??= BuildWeekPlan();
+
+    private WeekPlanView BuildWeekPlan()
+    {
+        var date = _courseViewMonday == default
+            ? DateOnly.FromDateTime(AppUtils.PreciseNow())
+            : _courseViewMonday;
+        if (_linkageMode && _course.Name.Length > 0)
         {
-            // 基线回正 抵消内容框下移
-            Content = new TextBlock { Text = Tr("schedule.week_switch_double"), FontSize = 12, Margin = new Thickness(0, -2, 0, 0) },
-            IsChecked = viewingDual,
-            MinWidth = 0,
-            MinHeight = 0,
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-        };
-        chkDual.IsCheckedChanged += (_, _) =>
-        {
-            if (chkDual.IsChecked != viewingDual)
+            var temp = new ScheduleProfile
             {
-                SwitchCourseView(chkDual.IsChecked == true ? dual : single);
-            }
-        };
-        _courseWeekSwitch.Children.Add(chkDual);
+                Name = _master.Name,
+                Course = _course.Name,
+                Timetable = _timetable.Name,
+                Subject = _master.Subject,
+                WeekStart = _master.WeekStart,
+                WeekOffsets = new List<int>(_master.WeekOffsets),
+            };
+            temp.Plans.Add(_course.Name);
+            return TimetableResolver.BuildWeek(
+                temp,
+                date,
+                _subject,
+                _timetable,
+                name => name == _course.Name ? _course : null);
+        }
+        return TimetableResolver.BuildWeek(_master, date, _subject, _timetable);
     }
 
-    /// <summary>切换配置课表</summary>
-    private void SwitchCourseView(string name)
+    public IReadOnlyList<SubjectOption> Subjects => _subject.Rows
+        .Select(r => new SubjectOption(
+            r["id"]?.GetValue<string>() ?? "",
+            r["name"]?.GetValue<string>() ?? "",
+            r["short"]?.GetValue<string>() ?? ""))
+        .Where(x => x.Name.Length > 0)
+        .ToList();
+
+    public void SelectCell(int dayIndex, string periodId)
     {
-        if (name.Length == 0 || _course.Name == name)
+        var periods = _timetable.ClassPeriods();
+        var row = periods.FindIndex(p => p.Id == periodId);
+        if (row < 0)
         {
             return;
         }
-        _course = CourseDoc.LoadOrDefault(name);
-        Log.Info($"[课表窗口] 切换配置课表: {name}");
+        _courseSelRow = row;
+        _courseSelCol = dayIndex + 1;
+        UpdateCourseInfo();
+    }
+
+    public void CommitCell(int dayIndex, string periodId, string subjectId)
+    {
+        if (_linkageMode || dayIndex < 0 || dayIndex >= 7)
+        {
+            return;
+        }
+        var view = View;
+        var day = view.Days[dayIndex];
+        if (!day.HasPlan || day.PlanName.Length == 0)
+        {
+            Notify(Tr("schedule.plan_need_first"), FAInfoBarSeverity.Warning);
+            return;
+        }
+        var plan = CourseDoc.LoadOrDefault(day.PlanName);
+        plan.SetCell(periodId, day.DayKey, subjectId.Length > 0 ? _subject.ResolveId(subjectId) : "");
+        plan.Save();
+        if (plan.Name == _master.Course)
+        {
+            _course = plan;
+        }
+        SyncCourseTable();
+    }
+
+    public void EditPlan(int dayIndex)
+    {
+        _ = OpenPlanDialog(dayIndex, false);
+    }
+
+    private void NewPlan(int dayIndex)
+    {
+        _ = OpenPlanDialog(dayIndex, true);
+    }
+
+    private void OnNewPlanForSelectedDay() => NewPlan(SelectedDayIndex());
+
+    // 默认课表设置
+    private void OnEditDefaultCourse() => _ = OpenPlanDialog(SelectedDayIndex(), false, editDefault: true);
+
+    private int SelectedDayIndex()
+    {
+        if (_courseSelCol is >= 1 and <= 7)
+        {
+            return _courseSelCol - 1;
+        }
+        return ((int)AppUtils.PreciseNow().DayOfWeek + 6) % 7;
+    }
+
+    private async void OnDeletePlanForSelectedDay()
+    {
+        var dayIndex = SelectedDayIndex();
+        var day = View.Days[dayIndex];
+        if (!day.HasPlan || day.PlanName.Length == 0)
+        {
+            Notify(Tr("schedule.plan_none"), FAInfoBarSeverity.Warning);
+            return;
+        }
+        if (day.PlanName == _master.Course || _master.AllPlanNames().Count <= 1)
+        {
+            Notify(Tr("schedule.plan_delete_default"), FAInfoBarSeverity.Warning);
+            return;
+        }
+        if (OwnerWindow is null ||
+            !await Common.Confirm(OwnerWindow, Tr("timetable.confirm_delete_title"),
+                Tr("schedule.plan_delete_ask", ("name", day.PlanName))))
+        {
+            return;
+        }
+        _master.RemovePlan(day.PlanName);
+        if (_master.Course.Length == 0)
+        {
+            _master.RepairBindings();
+        }
+        _master.Save();
+        _course = CourseDoc.LoadOrDefault(_master.Course);
+        RefreshCourseTable();
+        UpdateCaptions();
+        Notify(Tr("schedule.plan_deleted", ("name", day.PlanName)));
+        Log.Info($"[课表窗口] 删除计划: {day.PlanName}");
+    }
+
+    private async Task OpenPlanDialog(int dayIndex, bool create, bool editDefault = false)
+    {
+        if (_linkageMode)
+        {
+            return;
+        }
+        var view = View;
+        var day = view.Days[dayIndex];
+        // 按查看日预览
+        var previewDate = day.Date;
+        var plan = create ? null : (day.HasPlan && !editDefault ? CourseDoc.LoadOrDefault(day.PlanName) : null);
+        // 回退默认课表
+        if (!create && plan is null && _course.Name.Length > 0)
+        {
+            plan = _course;
+        }
+        if (!create && plan is null)
+        {
+            Notify(Tr("schedule.plan_none"), FAInfoBarSeverity.Warning);
+            return;
+        }
+        var nameBox = new TextBox
+        {
+            Text = plan?.Name ?? Tr("schedule.plan_new_name", ("day", Tr($"timetable.{day.DayKey}"))),
+            FontSize = ScheduleTypography.Body,
+        };
+        var timetableCombo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, FontSize = ScheduleTypography.Body };
+        var timetables = ScheduleStore.ListSubs("timetable");
+        if (timetables.Count == 0)
+        {
+            timetables.Add(_master.Timetable);
+        }
+        foreach (var item in timetables)
+        {
+            timetableCombo.Items.Add(item);
+        }
+        var selectedTimetable = plan?.Timetable is { Length: > 0 } t ? t : _master.Timetable;
+        timetableCombo.SelectedIndex = Math.Max(0, timetables.IndexOf(selectedTimetable));
+
+        // 周次选项
+        var frequencyTotals = new List<int> { 0, 2, 2 };
+        var frequencyDivs = new List<int> { 0, 1, 2 };
+        var frequencyItems = new List<string>
+        {
+            Tr("schedule.plan_freq_weekly"),
+            Tr("schedule.plan_freq_odd"),
+            Tr("schedule.plan_freq_even"),
+        };
+        int FrequencyIndex(int total, int div) =>
+            total == 2 && div is 1 or 2 ? div : 0;
+
+        var frequencyCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            FontSize = ScheduleTypography.Body,
+            ItemsSource = frequencyItems,
+        };
+        var initialTotal = plan is { WeekTotal: >= 2 } ? plan.WeekTotal : 0;
+        var initialDiv = plan is { WeekTotal: >= 2, WeekDiv: >= 1 } ? plan.WeekDiv : 0;
+        // 旧轮换表回显
+        if (plan is not null && initialDiv == 0)
+        {
+            var legacy = _master.Courses.FirstOrDefault(c =>
+                (c["course"]?.GetValue<string>() ?? "") == plan.Name &&
+                (c["weekTotal"]?.GetValue<int>() ?? 0) >= 2 &&
+                (c["weekDiv"]?.GetValue<int>() ?? 0) >= 1);
+            if (legacy is not null)
+            {
+                initialTotal = legacy["weekTotal"]!.GetValue<int>();
+                initialDiv = legacy["weekDiv"]!.GetValue<int>();
+            }
+        }
+        frequencyCombo.SelectedIndex = FrequencyIndex(initialTotal, initialDiv);
+
+        var weekdayList = new ListBox
+        {
+            ItemsSource = PlanDayLabels(),
+            Theme = this.FindResource("ChipListBoxTheme") as ControlTheme,
+            ItemTemplate = new FuncDataTemplate<string>((text, _) => new TextBlock
+            {
+                Text = text,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            }, true),
+        };
+        var dayValues = PlanDayValues();
+        var defaultWeekday = create ? (int)day.Date.DayOfWeek : (plan?.Weekday ?? -1);
+        var defaultDayIndex = defaultWeekday < 0 ? 0 : Array.IndexOf(dayValues, defaultWeekday) + 1;
+        weekdayList.SelectedIndex = Math.Clamp(defaultDayIndex, 0, dayValues.Length);
+
+        var ruleHintText = new TextBlock
+        {
+            FontSize = ScheduleTypography.Caption,
+            Opacity = 0.62,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var parityHelp = new TextBlock
+        {
+            Text = Tr("schedule.plan_parity_hint"),
+            FontSize = ScheduleTypography.Caption,
+            Opacity = 0.5,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var ruleCallout = new Border
+        {
+            Background = this.FindResource("ControlFillColorDefaultBrush") as IBrush ?? Brushes.Transparent,
+            BorderBrush = this.FindResource("ControlStrokeColorDefaultBrush") as IBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(10, 8, 10, 8),
+            Child = new StackPanel
+            {
+                Spacing = 4,
+                Children = { ruleHintText, parityHelp },
+            },
+        };
+
+        FAContentDialog? dialog = null;
+        void UpdateRuleState()
+        {
+            var index = Math.Clamp(frequencyCombo.SelectedIndex, 0, frequencyTotals.Count - 1);
+            var total = frequencyTotals[index];
+            var div = frequencyDivs[index];
+            var needsWeekRule = total > 0;
+            // 只读校准结果
+            var start = ScheduleRules.ParseWeekStart(_master.WeekStart);
+            parityHelp.IsVisible = needsWeekRule;
+            if (!needsWeekRule)
+            {
+                ruleHintText.Text = start is null
+                    ? Tr("schedule.plan_week_weekly")
+                    : Tr("schedule.plan_week_weekly_now", ("week", ScheduleRules.ElapsedWeeks(
+                        previewDate, start.Value) + 1));
+                ruleHintText.FontWeight = FontWeight.Normal;
+                ruleHintText.Opacity = 0.62;
+            }
+            else if (start is null)
+            {
+                // 不阻止保存
+                ruleHintText.Text = Tr("schedule.plan_need_week_start");
+                ruleHintText.FontWeight = FontWeight.SemiBold;
+                ruleHintText.Opacity = 0.85;
+            }
+            else
+            {
+                var startText = start.Value.ToString("yyyy-MM-dd");
+                var week = ScheduleRules.ElapsedWeeks(previewDate, start.Value) + 1;
+                var pos = ScheduleRules.RotationPosition(previewDate, startText, total, _master.WeekOffsets);
+                if (total == 2)
+                {
+                    var parity = pos == 1 ? Tr("schedule.week_mode_single") : Tr("schedule.week_mode_double");
+                    ruleHintText.Text = Tr(pos == div ? "schedule.plan_week_parity_on" : "schedule.plan_week_parity_off",
+                        ("week", week), ("parity", parity));
+                }
+                else
+                {
+                    ruleHintText.Text = Tr(pos == div ? "schedule.plan_week_cycle_on" : "schedule.plan_week_cycle_off",
+                        ("week", week), ("n", total), ("pos", pos));
+                }
+                ruleHintText.FontWeight = FontWeight.Normal;
+                ruleHintText.Opacity = 0.7;
+            }
+        }
+        frequencyCombo.SelectionChanged += (_, _) => UpdateRuleState();
+
+        var copyCombo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, FontSize = ScheduleTypography.Body };
+        var courseNames = VisibleCourseNames(ScheduleStore.ListSubs("course"), _master.Course);
+        copyCombo.Items.Add(Tr("schedule.plan_copy_none"));
+        foreach (var item in courseNames)
+        {
+            copyCombo.Items.Add(item);
+        }
+        copyCombo.SelectedIndex = 0;
+        var copyField = MakeField(Tr("schedule.plan_copy_from"), copyCombo);
+        copyField.IsVisible = create;
+
+        var ruleBox = new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = Tr("schedule.plan_rule"),
+                    FontSize = ScheduleTypography.Body,
+                    FontWeight = FontWeight.SemiBold,
+                    Opacity = 0.85,
+                },
+                new TextBlock
+                {
+                    Text = Tr("schedule.plan_rule_hint"),
+                    FontSize = ScheduleTypography.Caption,
+                    Opacity = 0.5,
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                new TextBlock
+                {
+                    Text = Tr("schedule.plan_legacy_cycle", ("n", initialTotal), ("k", initialDiv)),
+                    FontSize = ScheduleTypography.Caption,
+                    Opacity = 0.8,
+                    TextWrapping = TextWrapping.Wrap,
+                    IsVisible = initialTotal >= 3,
+                },
+                MakeField(Tr("schedule.plan_use_freq"), frequencyCombo),
+                new TextBlock
+                {
+                    Text = Tr("schedule.plan_when_today"),
+                    FontSize = ScheduleTypography.Caption,
+                    Opacity = 0.7,
+                },
+                weekdayList,
+                ruleCallout,
+            },
+        };
+        var body = new StackPanel
+        {
+            Spacing = 12,
+            Width = 420,
+            Children =
+            {
+                MakeField(Tr("schedule.plan_name"), nameBox),
+                MakeField(Tr("schedule.plan_timetable"), timetableCombo),
+                ruleBox,
+                copyField,
+            },
+        };
+        dialog = new FAContentDialog
+        {
+            Title = create
+                ? Tr("schedule.plan_create_title")
+                : editDefault
+                    ? Tr("schedule.default_course_settings")
+                    : Tr("schedule.plan_edit_title"),
+            Content = new ScrollViewer { MaxHeight = 560, Content = body },
+            PrimaryButtonText = create ? Tr("schedule.plan_create") : Tr("schedule.plan_save"),
+            CloseButtonText = Tr("common.cancel"),
+            DefaultButton = FAContentDialogButton.Primary,
+        };
+        UpdateRuleState();
+        if (OwnerWindow is null)
+        {
+            return;
+        }
+        var result = await dialog.ShowAsync(OwnerWindow);
+        if (result != FAContentDialogResult.Primary)
+        {
+            return;
+        }
+        var frequencyIndex = Math.Clamp(frequencyCombo.SelectedIndex, 0, frequencyTotals.Count - 1);
+        var weekTotal = frequencyTotals[frequencyIndex];
+        var weekDiv = frequencyDivs[frequencyIndex];
+        var weekday = weekdayList.SelectedIndex <= 0 ? -1 : dayValues[weekdayList.SelectedIndex - 1];
+        var timetable = timetableCombo.SelectedItem as string ?? _master.Timetable;
+        ScheduleRules.MigrateLegacyPlanRules(_master);
+        if (create)
+        {
+            var name = ScheduleStore.SanitizeName(nameBox.Text ?? "");
+            if (name.Length == 0)
+            {
+                name = ScheduleStore.NextSubName("course");
+            }
+            if (File.Exists(ScheduleStore.SubPath("course", name)))
+            {
+                Notify(Tr("schedule.name_exists"), FAInfoBarSeverity.Warning);
+                return;
+            }
+            var doc = new CourseDoc
+            {
+                Name = name,
+                Timetable = timetable,
+                Rule = new JsonObject
+                {
+                    ["weekday"] = weekday,
+                    ["weekDiv"] = weekDiv,
+                    ["weekTotal"] = weekTotal,
+                },
+            };
+            if (copyCombo.SelectedIndex > 0 && copyCombo.SelectedIndex - 1 < courseNames.Count)
+            {
+                var source = CourseDoc.LoadOrDefault(courseNames[copyCombo.SelectedIndex - 1]);
+                var sourceTimetable = TimetableDoc.LoadOrDefault(
+                    source.Timetable.Length > 0 ? source.Timetable : _master.Timetable);
+                var targetTimetable = TimetableDoc.LoadOrDefault(timetable);
+                var sourcePeriods = sourceTimetable.ClassPeriods();
+                var targetPeriods = targetTimetable.ClassPeriods();
+                var idMap = new Dictionary<string, string>();
+                for (var i = 0; i < Math.Min(sourcePeriods.Count, targetPeriods.Count); i++)
+                {
+                    idMap[sourcePeriods[i].Id] = targetPeriods[i].Id;
+                }
+                foreach (var (sourceId, targetId) in idMap)
+                {
+                    if (source.Courses.TryGetValue(sourceId, out var row))
+                    {
+                        doc.Courses[targetId] = (JsonObject)row.DeepClone();
+                    }
+                }
+                foreach (var disabled in source.Disabled)
+                {
+                    var parts = disabled.Split('|');
+                    if (parts.Length == 2 && idMap.TryGetValue(parts[0], out var mapped))
+                    {
+                        doc.Disabled.Add($"{mapped}|{parts[1]}");
+                    }
+                }
+            }
+            doc.Save();
+            _master.AddPlan(name);
+            _master.Save();
+            Notify(Tr("schedule.plan_created", ("name", name)));
+            Log.Info($"[课表窗口] 创建计划: {name} 星期={weekday} 周次={weekDiv}/{weekTotal}");
+        }
+        else if (plan is not null)
+        {
+            var newName = ScheduleStore.SanitizeName(nameBox.Text ?? "");
+            if (newName.Length == 0)
+            {
+                newName = plan.Name;
+            }
+            if (newName != plan.Name)
+            {
+                if (File.Exists(ScheduleStore.SubPath("course", newName)))
+                {
+                    Notify(Tr("schedule.name_exists"), FAInfoBarSeverity.Warning);
+                    return;
+                }
+                ScheduleStore.RenameSub("course", plan.Name, newName);
+                _master = ScheduleStore.LoadMaster(_master.Name);
+                plan = CourseDoc.LoadOrDefault(newName);
+                _course = CourseDoc.LoadOrDefault(_master.Course);
+            }
+            plan.Timetable = timetable;
+            plan.Rule = new JsonObject
+            {
+                ["weekday"] = weekday,
+                ["weekDiv"] = weekDiv,
+                ["weekTotal"] = weekTotal,
+            };
+            plan.Save();
+            if (plan.Name == _master.Course)
+            {
+                _course = plan;
+            }
+            Notify(Tr("schedule.plan_saved_done"));
+            Log.Info($"[课表窗口] 更新计划: {plan.Name} 星期={weekday} 周次={weekDiv}/{weekTotal}");
+        }
         RefreshCourseTable();
         UpdateCaptions();
     }
 
-    /// <summary>同步单周条目</summary>
-    private static void SyncSingleWeek(ScheduleProfile master, string course)
-    {
-        var doubleWeek = master.Courses.Any(c =>
-            (c["weekTotal"]?.GetValue<int>() ?? 0) == 2 && (c["weekDiv"]?.GetValue<int>() ?? 0) == 2);
-        if (!doubleWeek)
-        {
-            return;
-        }
-        foreach (var c in master.Courses)
-        {
-            if ((c["weekTotal"]?.GetValue<int>() ?? 0) == 2 && (c["weekDiv"]?.GetValue<int>() ?? 0) == 1)
-            {
-                c["course"] = course;
-                return;
-            }
-        }
-    }
 
+    /// <summary>刷新周课表</summary>
     private void RefreshCourseTable()
     {
-        var readOnly = _linkageMode;
-        _blockSync = true;
-        _courseRowsHost.Children.Clear();
-        _courseCells.Clear();
-        _courseHeadRangeTexts.Clear();
-        _courseDayEditors.Clear();
-        var nb = NonBreakIndices();
-        _courseTableEmpty.IsVisible = nb.Count == 0;
-        for (var tableRow = 0; tableRow < nb.Count; tableRow++)
+        _weekPlan = BuildWeekPlan();
+        _weekView?.Refresh();
+        UpdateCourseWeekBar();
+        if (_courseSelRow >= _timetable.ClassPeriods().Count)
         {
-            var periodIdx = nb[tableRow];
-            var p = _timetable.Periods[periodIdx];
-            var rowGrid = new Grid { ColumnDefinitions = new ColumnDefinitions(WeekCols), MinHeight = 34 };
-
-            var head = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            head.Children.Add(new TextBlock
-            {
-                Text = Tr("schedule.period_n", ("n", tableRow + 1)),
-                FontSize = 12,
-                FontWeight = FontWeight.SemiBold,
-                TextAlignment = TextAlignment.Center,
-            });
-            var rangeText = new TextBlock
-            {
-                Text = $"{PeriodField(p, "start")}~{PeriodField(p, "end")}",
-                FontSize = 11,
-                Opacity = 0.7,
-                TextAlignment = TextAlignment.Center,
-            };
-            head.Children.Add(rangeText);
-            _courseHeadRangeTexts.Add(rangeText);
-            var headCell = MakeCell(head, tableRow, 0, onClick: () => SelectCourseCell(tableRow, 0));
-            rowGrid.Children.Add(headCell);
-            _courseCells.Add(headCell);
-
-            var courses = _course.Courses.TryGetValue(periodIdx.ToString(), out var c) ? c : new JsonObject();
-            var dayEditors = new TextBox?[7];
-            for (var d = 0; d < 7; d++)
-            {
-                var text = courses[DayOrder[d]]?.GetValue<string>() ?? "";
-                var edit = CellEdit(text);
-                edit.IsReadOnly = readOnly;
-                var row = tableRow;
-                var col = d + 1;
-                edit.GotFocus += (_, _) => SelectCourseCell(row, col);
-                edit.TextChanged += (_, _) => OnCourseCellChanged(row, col, edit.Text ?? "");
-                var cell = MakeCell(edit, row, col, onClick: () => SelectCourseCell(row, col));
-                rowGrid.Children.Add(cell);
-                _courseCells.Add(cell);
-                dayEditors[d] = edit;
-            }
-            _courseDayEditors.Add(dayEditors);
-
-            var r = tableRow;
-            _courseRowsHost.Children.Add(MakeRowHost(rowGrid,
-                () => SelectCourseCell(r, _courseSelCol < 0 ? 0 : Math.Min(_courseSelCol, 7))));
+            _courseSelRow = -1;
+            _courseSelCol = -1;
         }
-        _blockSync = false;
-        PaintCells(_courseCells, _courseSelRow, _courseSelCol);
         UpdateCourseInfo();
     }
 
-    /// <summary>差分同步课表行</summary>
+    /// <summary>差分同步周课表</summary>
     private void SyncCourseTable()
     {
-        var nb = NonBreakIndices();
-        _blockSync = true;
-        for (var tableRow = 0; tableRow < _courseDayEditors.Count && tableRow < nb.Count; tableRow++)
-        {
-            var periodIdx = nb[tableRow];
-            var p = _timetable.Periods[periodIdx];
-            _courseHeadRangeTexts[tableRow].Text = $"{PeriodField(p, "start")}~{PeriodField(p, "end")}";
-            for (var d = 0; d < 7; d++)
-            {
-                var editor = _courseDayEditors[tableRow][d];
-                if (editor is null)
-                {
-                    continue;
-                }
-                var text = _course.GetCell(periodIdx, DayOrder[d]);
-                if (editor.Text != text)
-                {
-                    editor.Text = text;
-                }
-            }
-        }
-        _blockSync = false;
-    }
-
-    /// <summary>差分同步单个课程格</summary>
-    private void SyncCourseCell(int row, int col)
-    {
-        var nb = NonBreakIndices();
-        if (row < 0 || row >= _courseDayEditors.Count || row >= nb.Count || col < 1 || col > 7)
-        {
-            return;
-        }
-        var editor = _courseDayEditors[row][col - 1];
-        if (editor is null)
-        {
-            return;
-        }
-        var text = _course.GetCell(nb[row], DayOrder[col - 1]);
-        _blockSync = true;
-        editor.Text = text;
-        _blockSync = false;
+        _weekPlan = BuildWeekPlan();
+        _weekView?.Sync();
+        UpdateCourseInfo();
     }
 
     private void SelectCourseCell(int row, int col)
     {
-        var nb = NonBreakIndices();
-        if (row >= nb.Count)
+        var periods = _timetable.ClassPeriods();
+        if (row < 0 || row >= periods.Count)
         {
             return;
         }
         _courseSelRow = row;
         _courseSelCol = col;
-        PaintCells(_courseCells, row, col);
+        if (col is >= 1 and <= 7)
+        {
+            _weekView?.SelectCell(col - 1, periods[row].Id);
+        }
         UpdateCourseInfo();
     }
 
     private void UpdateCourseInfo()
     {
-        var nb = NonBreakIndices();
-        var hasSel = _courseSelRow >= 0 && _courseSelRow < nb.Count;
-        ShowEditor(_courseEditorEmpty, _courseEditorHost, hasSel);
+        var periods = _timetable.ClassPeriods();
+        var hasSel = _courseSelRow >= 0 && _courseSelRow < periods.Count;
+        _courseEditorEmpty.IsVisible = false;
+        _courseEditorHost.IsVisible = true;
         if (!hasSel)
         {
+            _courseInfo.Text = Tr("schedule.select_cell_hint");
+            SetCellOps(false, false, null);
+            SyncSubjectListSelection(null);
             return;
         }
-        var periodIdx = nb[_courseSelRow];
-        var p = _timetable.Periods[periodIdx];
-        var range = $"{PeriodField(p, "start")}~{PeriodField(p, "end")}";
+        var period = periods[_courseSelRow];
+        var range = $"{TimetableDoc.PeriodStart(period.Period)}~{TimetableDoc.PeriodEnd(period.Period)}";
         if (_courseSelCol <= 0)
         {
             _courseInfo.Text = $"{Tr("schedule.period_n", ("n", _courseSelRow + 1))} · {range}";
-            HighlightSubjectButton(null);
+            SetCellOps(false, false, null);
+            SyncSubjectListSelection(null);
             return;
         }
-        var day = Tr($"timetable.{DayOrder[_courseSelCol - 1]}");
-        _courseInfo.Text = $"{Tr("schedule.period_n", ("n", _courseSelRow + 1))} · {range} · {day}";
-        HighlightSubjectButton(_course.GetCell(periodIdx, DayOrder[_courseSelCol - 1]));
+        var view = View;
+        var day = view.Days[Math.Clamp(_courseSelCol - 1, 0, 6)];
+        var cell = day.CellOf(period.Id);
+        _courseInfo.Text =
+            $"{Tr("schedule.period_n", ("n", _courseSelRow + 1))} · {range} · {Tr($"timetable.{day.DayKey}")}" +
+            (day.HasPlan ? $" · {day.PlanName}" : "");
+        var editable = !_linkageMode && day.HasPlan && !day.IsWholeDay;
+        SetCellOps(day.HasPlan && !day.IsWholeDay, editable && cell is { SubjectId.Length: > 0 }, cell);
+        SyncSubjectListSelection(cell?.SubjectId);
+        if (_subjectList is not null)
+        {
+            _subjectList.IsEnabled = editable;
+        }
     }
 
-    private void RebuildSubjectFlow()
+    /// <summary>格操作状态</summary>
+    private void SetCellOps(bool showEnabled, bool showClear, TimetableCell? cell)
     {
-        if (_subjectFlow is null)
+        if (_cellEnabledCheck is not null)
+        {
+            _cellEnabledCheck.IsVisible = showEnabled;
+            _blockSync = true;
+            _cellEnabledCheck.IsChecked = cell?.Enabled != false;
+            _blockSync = false;
+        }
+        if (_courseClearButton is not null)
+        {
+            _courseClearButton.IsVisible = showClear;
+            _courseClearButton.IsEnabled = !_linkageMode;
+        }
+    }
+
+    /// <summary>同步科目选中</summary>
+    private void SyncSubjectListSelection(string? subjectId)
+    {
+        if (_subjectList is null)
         {
             return;
         }
-        _subjectFlowDebounce?.Stop();
-        _subjectFlow.Children.Clear();
-        var names = _subject.SubjectNames();
-        if (names.Count == 0)
+        _subjectListSyncing = true;
+        try
         {
-            // 空表回退 默认学科
-            names = ScheduleStore.DefaultSubjectRows().Select(r => r["name"]?.GetValue<string>() ?? "").ToList();
+            _subjectList.SelectedItem = subjectId is { Length: > 0 }
+                ? Subjects.FirstOrDefault(x => x.Id == subjectId)
+                : null;
         }
-        foreach (var name in names)
+        finally
         {
-            var btn = new Button
-            {
-                Content = name,
-                MinWidth = 56,
-                Height = 36,
-                Padding = new Thickness(12, 0, 12, 0),
-                Margin = new Thickness(0, 0, 8, 8),
-                FontSize = 13,
-                HorizontalContentAlignment = HorizontalAlignment.Center,
-            };
-            var subject = name;
-            btn.Click += (_, _) => OnSubjectButtonClicked(subject);
-            _subjectFlow.Children.Add(btn);
+            _subjectListSyncing = false;
         }
-        HighlightSubjectButton(CurrentCourseCellText());
     }
 
-    /// <summary>防抖重建</summary>
-    private void QueueSubjectFlowRebuild()
+    private void OnClearCell()
     {
-        PulseTimer(ref _subjectFlowDebounce, TimeSpan.FromMilliseconds(300), (_, _) => RebuildSubjectFlow());
+        if (_linkageMode || _courseSelRow < 0 || _courseSelCol <= 0)
+        {
+            return;
+        }
+        var periods = _timetable.ClassPeriods();
+        if (_courseSelRow >= periods.Count)
+        {
+            return;
+        }
+        var day = View.Days[Math.Clamp(_courseSelCol - 1, 0, 6)];
+        if (!day.HasPlan || day.IsWholeDay)
+        {
+            return;
+        }
+        CommitCell(_courseSelCol - 1, periods[_courseSelRow].Id, "");
+        UpdateCourseInfo();
     }
 
-    private string? CurrentCourseCellText()
+    private void OnCellEnabledChanged()
     {
-        var nb = NonBreakIndices();
-        if (_courseSelRow < 0 || _courseSelRow >= nb.Count || _courseSelCol <= 0)
+        if (_blockSync || _linkageMode || _courseSelRow < 0 || _courseSelCol <= 0)
+        {
+            return;
+        }
+        var periods = _timetable.ClassPeriods();
+        if (_courseSelRow >= periods.Count)
+        {
+            return;
+        }
+        var day = View.Days[Math.Clamp(_courseSelCol - 1, 0, 6)];
+        if (!day.HasPlan || day.IsWholeDay)
+        {
+            return;
+        }
+        var plan = CourseDoc.LoadOrDefault(day.PlanName);
+        plan.SetDisabled(periods[_courseSelRow].Id, day.DayKey, _cellEnabledCheck.IsChecked != true);
+        plan.Save();
+        if (plan.Name == _master.Course)
+        {
+            _course = plan;
+        }
+        SyncCourseTable();
+    }
+
+    private void RebuildSubjectList()
+    {
+        if (_subjectList is null)
+        {
+            return;
+        }
+        var rows = _subject.Rows;
+        if (rows.Count == 0)
+        {
+            _subject.Rows = ScheduleStore.DefaultSubjectRows();
+        }
+        _subjectListSyncing = true;
+        _subjectList.ItemsSource = Subjects;
+        _subjectList.SelectedItem = null;
+        _subjectListSyncing = false;
+        SyncSubjectListSelection(CurrentCourseCellSubjectId());
+    }
+
+    private string? CurrentCourseCellSubjectId()
+    {
+        var periods = _timetable.ClassPeriods();
+        if (_courseSelRow < 0 || _courseSelRow >= periods.Count || _courseSelCol <= 0)
         {
             return null;
         }
-        return _course.GetCell(nb[_courseSelRow], DayOrder[_courseSelCol - 1]);
+        var day = View.Days[Math.Clamp(_courseSelCol - 1, 0, 6)];
+        return day.CellOf(periods[_courseSelRow].Id)?.SubjectId;
     }
 
-    private void HighlightSubjectButton(string? subject)
+    private void OnSubjectListSelectionChanged()
     {
-        var accent = AccentBrush;
-        foreach (var child in _subjectFlow.Children)
-        {
-            if (child is Button btn)
-            {
-                var selected = subject is { Length: > 0 } && (string)btn.Content! == subject;
-                btn.Background = selected ? accent : Brushes.Transparent;
-                btn.Foreground = selected ? Brushes.White : Brushes.Gray;
-            }
-        }
-    }
-
-    private void OnSubjectButtonClicked(string subject)
-    {
-        if (_courseSelCol <= 0 || _courseSelRow < 0)
+        if (_subjectListSyncing || _linkageMode || _courseSelCol <= 0 || _courseSelRow < 0)
         {
             return;
         }
-        if (!WriteCourseCell(_courseSelRow, _courseSelCol, subject))
+        if (_subjectList.SelectedItem is not SubjectOption subject)
         {
             return;
         }
-        Log.Debug($"[课表窗口] 科目按钮: {subject} @ 行{_courseSelRow} 列{_courseSelCol}");
-        SyncCourseCell(_courseSelRow, _courseSelCol);
-        HighlightSubjectButton(subject);
-        var nb = NonBreakIndices();
+        var periods = _timetable.ClassPeriods();
+        if (_courseSelRow >= periods.Count)
+        {
+            return;
+        }
+        CommitCell(_courseSelCol - 1, periods[_courseSelRow].Id, subject.Id);
+        if (!_autoAdvance)
+        {
+            UpdateCourseInfo();
+            return;
+        }
         var nextRow = _courseSelRow + 1;
         var nextCol = _courseSelCol;
-        if (nextRow >= nb.Count)
+        if (nextRow >= periods.Count)
         {
             nextRow = 0;
             nextCol++;
             if (nextCol > 7)
             {
-                Log.Debug("[课表窗口] 科目录入跳转结束: 已到末列");
                 UpdateCourseInfo();
                 return;
             }
         }
         SelectCourseCell(nextRow, nextCol);
-    }
-
-    private void OnCourseCellChanged(int row, int col, string text)
-    {
-        if (_blockSync || col == 0)
-        {
-            return;
-        }
-        if (!WriteCourseCell(row, col, text))
-        {
-            return;
-        }
-        if (row == _courseSelRow && col == _courseSelCol)
-        {
-            HighlightSubjectButton(text);
-        }
-    }
-
-    private bool WriteCourseCell(int row, int col, string text)
-    {
-        if (_linkageMode)
-        {
-            return false;
-        }
-        var nb = NonBreakIndices();
-        if (col <= 0 || row < 0 || row >= nb.Count)
-        {
-            return false;
-        }
-        _course.SetCell(nb[row], DayOrder[col - 1], text);
-        QueueCourseSave();
-        return true;
     }
 
     // 时间表页
@@ -1574,7 +2674,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         var tableStack = new Grid();
         tableStack.Children.Add(_timeScroll);
 
-        var commandBar = MakeToolRow(PeriodCommands());
+        var commandBar = MakeToolRow(PeriodCommands(), MakeSubProfileButton("timetable"));
         _timeCommandBar = commandBar;
 
         _timeCaption = MakeCaption();
@@ -1621,7 +2721,7 @@ public partial class ScheduleWindow : GlimpseonWindow
                 Width = width,
                 Height = 26,
                 Padding = new Thickness(0),
-                FontSize = 12.5,
+                FontSize = ScheduleTypography.Body,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
             };
@@ -1652,9 +2752,8 @@ public partial class ScheduleWindow : GlimpseonWindow
         tableStack.Children.Add(zoomBar);
         var table = new Border
         {
-            BorderBrush = LineBrush,
-            BorderThickness = new Thickness(1),
-            Background = CardBg,
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
             ClipToBounds = true,
             Child = tableStack,
         };
@@ -1672,7 +2771,7 @@ public partial class ScheduleWindow : GlimpseonWindow
             {
                 Content = t,
                 GroupName = "periodType",
-                FontSize = 12.5,
+                FontSize = ScheduleTypography.Body,
                 MinWidth = 0,
                 MinHeight = 0,
                 VerticalContentAlignment = VerticalAlignment.Center,
@@ -1689,7 +2788,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         }
         editorHost.Children.Add(MakeFieldRow(Tr("timetable.type"), _typeRadios));
         // 标题 防抖250ms 落盘
-        _titleBox = new TextBox { FontSize = 12.5, Height = 32 };
+        _titleBox = new TextBox { FontSize = ScheduleTypography.Body, Height = 32 };
         _titleBox.TextChanged += (_, _) =>
         {
             if (_blockSync || _linkageMode || _timeSelRow < 0 || _timeSelRow >= _timetable.Periods.Count)
@@ -1715,6 +2814,21 @@ public partial class ScheduleWindow : GlimpseonWindow
         _endPicker.SelectedTimeChanged += (_, _) => OnPickerTimeChanged();
         editorHost.Children.Add(MakeFieldRow(Tr("timetable.start_time"), _startPicker));
         editorHost.Children.Add(MakeFieldRow(Tr("timetable.end_time"), _endPicker));
+        _timeDefaultSubjectCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            FontSize = ScheduleTypography.Caption,
+        };
+        _timeDefaultSubjectCombo.SelectionChanged += (_, _) => OnDefaultSubjectChanged();
+        editorHost.Children.Add(MakeFieldRow(Tr("timetable.default_subject"), _timeDefaultSubjectCombo));
+        _timeHideDefaultCheck = new CheckBox
+        {
+            Content = Tr("timetable.hide_default"),
+            FontSize = ScheduleTypography.Caption,
+            MinHeight = 0,
+        };
+        _timeHideDefaultCheck.IsCheckedChanged += (_, _) => OnHideDefaultChanged();
+        editorHost.Children.Add(_timeHideDefaultCheck);
         // 确认 / 移除
         var confirmBtn = MakeSmallButton(Tr("timetable.btn_apply"), OnConfirmTime);
         confirmBtn.Classes.Add("accent");
@@ -1722,11 +2836,19 @@ public partial class ScheduleWindow : GlimpseonWindow
         confirmBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
         var removeBtn = MakeSmallButton(Tr("timetable.btn_remove"), OnDeleteSelectedRow);
         removeBtn.Height = 34;
-        var btnRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,8,Auto") };
+        removeBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var btnRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,8,*") };
         btnRow.Children.Add(confirmBtn);
         Grid.SetColumn(removeBtn, 2);
         btnRow.Children.Add(removeBtn);
         editorHost.Children.Add(btnRow);
+        var insertRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,6,*") };
+        var insertClass = MakeSmallButton(Tr("timetable.insert_class"), () => InsertPeriodAfter(false));
+        var insertBreak = MakeSmallButton(Tr("timetable.insert_break"), () => InsertPeriodAfter(true));
+        insertRow.Children.Add(insertClass);
+        Grid.SetColumn(insertBreak, 2);
+        insertRow.Children.Add(insertBreak);
+        editorHost.Children.Add(insertRow);
         // 拒绝提示
         _timeMsg = new TextBlock { FontSize = 12, Foreground = Brushes.OrangeRed, IsVisible = false, TextWrapping = TextWrapping.Wrap };
         editorHost.Children.Add(_timeMsg);
@@ -1766,8 +2888,8 @@ public partial class ScheduleWindow : GlimpseonWindow
         var canvas = new Canvas { Height = DayMinutes * _timeScale + TimelinePadTop * 2, ClipToBounds = true };
         _timeCanvas = canvas;
         // 胶囊尺寸 ∝ scale
-        _dotSize = Math.Clamp(36 * (_timeScale / 1.8), 24, 48);
-        _dotH = Math.Clamp(4 * (_timeScale / 1.8), 3, 6);
+        _dotSize = Math.Clamp(24 * (_timeScale / 1.8), 18, 40);
+        _dotH = Math.Clamp(3 * (_timeScale / 1.8), 2, 5);
         // 整点刻度 + 贯穿淡线
         for (var m = 0; m <= DayMinutes; m += 60)
         {
@@ -1807,8 +2929,10 @@ public partial class ScheduleWindow : GlimpseonWindow
             var h = span * _timeScale;
             var ratio = _timeScale / 1.8;
             var fs = Math.Clamp(12.5 * ratio, 10, 22);
-            // 高度不足 退化为色条
-            var show = h >= fs * 1.44 + 4;
+            // 高度不足时压缩字号 仍保留一行文字
+            var compact = h < fs * 1.44 + 4;
+            var show = h >= 14;
+            var textFs = compact ? Math.Clamp(h / 1.8, 8.5, fs) : fs;
             var block = new Border
             {
                 CornerRadius = new CornerRadius(0),
@@ -1819,12 +2943,12 @@ public partial class ScheduleWindow : GlimpseonWindow
             var text = new TextBlock
             {
                 Text = FormatPeriod(type, PeriodField(p, "start"), PeriodField(p, "end"), span),
-                FontSize = fs,
-                LineHeight = fs * 1.44,
+                FontSize = textFs,
+                LineHeight = compact ? Math.Max(textFs + 2, h - 2) : fs * 1.44,
                 Foreground = new SolidColorBrush(ink),
                 Opacity = inkOpacity,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(12, 0, 10, 0),
+                Margin = compact ? new Thickness(10, 0, 8, 0) : new Thickness(12, 0, 10, 0),
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
             if (show)
@@ -1836,7 +2960,7 @@ public partial class ScheduleWindow : GlimpseonWindow
                 ToolTip.SetTip(block, $"{type} {PeriodField(p, "start")}-{PeriodField(p, "end")} · {span}{Tr("timetable.minutes")}");
             }
             var idx = i;
-            block.AddHandler(InputElement.PointerPressedEvent, (_, _) => SelectTimeRow(idx), RoutingStrategies.Bubble, true);
+            block.AddHandler(InputElement.PointerPressedEvent, (_, e) => OnBlockPressed(idx, e), RoutingStrategies.Bubble, true);
             Canvas.SetLeft(block, TimelineLeft);
             Canvas.SetTop(block, startMin * _timeScale + TimelinePadTop);
             block.Height = h;
@@ -1848,7 +2972,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         // 分界胶囊 可拖
         for (var i = 0; i + 1 < ps.Count; i++)
         {
-            if (readOnly || IsFixed(ps[i]) || IsFixed(ps[i + 1]))
+            if (readOnly || TimetableDoc.IsFixed(ps[i]) || TimetableDoc.IsFixed(ps[i + 1]))
             {
                 continue;
             }
@@ -1863,7 +2987,7 @@ public partial class ScheduleWindow : GlimpseonWindow
                 Width = _dotSize,
                 Height = _dotH,
                 CornerRadius = new CornerRadius(_dotH / 2),
-                Background = new SolidColorBrush(Colors.White, 0.55),
+                Background = new SolidColorBrush(Colors.White, 0.42),
                 Cursor = new Cursor(StandardCursorType.SizeNorthSouth),
                 Tag = i,
             };
@@ -2020,6 +3144,94 @@ public partial class ScheduleWindow : GlimpseonWindow
         _dragIdx = -1;
     }
 
+    // 时间块整体拖动
+
+    private void OnBlockPressed(int idx, PointerPressedEventArgs e)
+    {
+        if (_linkageMode || idx < 0 || idx >= _timetable.Periods.Count)
+        {
+            return;
+        }
+        _timeSelRow = idx;
+        if (TimetableDoc.IsFixed(_timetable.Periods[idx]))
+        {
+            SelectTimeRow(idx);
+            return;
+        }
+        _blockDragIdx = idx;
+        _blockDragY0 = e.GetPosition(_timeCanvas).Y;
+        _blockDragStart = ToMin(PeriodField(_timetable.Periods[idx], "start"));
+        _blockDragEnd = ToMin(PeriodField(_timetable.Periods[idx], "end"));
+        _blockDragActive = false;
+        e.Pointer.Capture(_timeBlocks[idx]);
+        e.Handled = true;
+    }
+
+    private void OnBlockMoved(object? sender, PointerEventArgs e)
+    {
+        if (_blockDragIdx < 0 || _blockDragIdx >= _timetable.Periods.Count)
+        {
+            return;
+        }
+        var dy = e.GetPosition(_timeCanvas).Y - _blockDragY0;
+        if (!_blockDragActive && Math.Abs(dy) < 4)
+        {
+            return;
+        }
+        _blockDragActive = true;
+        var idx = _blockDragIdx;
+        var span = _blockDragEnd - _blockDragStart;
+        var delta = (int)Math.Round(dy / _timeScale / 5) * 5;
+        var prev = idx > 0 ? ToMin(PeriodField(_timetable.Periods[idx - 1], "end")) : 0;
+        var next = idx + 1 < _timetable.Periods.Count
+            ? ToMin(PeriodField(_timetable.Periods[idx + 1], "start"))
+            : DayMinutes;
+        var newStart = Math.Clamp(_blockDragStart + delta, prev, Math.Max(prev, next - span));
+        var newEnd = newStart + span;
+        var period = _timetable.Periods[idx];
+        period["start"] = MinStr(newStart);
+        period["end"] = MinStr(newEnd);
+        if (idx < _timeBlocks.Count)
+        {
+            Canvas.SetTop(_timeBlocks[idx], newStart * _timeScale + TimelinePadTop);
+            _timeBlocks[idx].Height = span * _timeScale;
+        }
+        if (idx < _timeBlockTexts.Count)
+        {
+            _timeBlockTexts[idx].Text = FormatPeriod(
+                PeriodField(period, "type"),
+                MinStr(newStart),
+                MinStr(newEnd),
+                span);
+        }
+        e.Handled = true;
+    }
+
+    private void OnBlockReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_blockDragIdx < 0)
+        {
+            return;
+        }
+        var idx = _blockDragIdx;
+        var active = _blockDragActive;
+        _blockDragIdx = -1;
+        _blockDragActive = false;
+        e.Pointer.Capture(null);
+        if (active)
+        {
+            _timetable.Save();
+            RefreshTimeTable();
+            RefreshCourseTable();
+            Log.Info($"[课表窗口] 拖动时段: 段{idx} -> {PeriodField(_timetable.Periods[idx], "start")}~{PeriodField(_timetable.Periods[idx], "end")}");
+        }
+        else
+        {
+            SelectTimeRow(idx);
+        }
+        e.Handled = true;
+    }
+
     /// <summary>确认保存</summary>
     private void OnConfirmTime()
     {
@@ -2079,18 +3291,88 @@ public partial class ScheduleWindow : GlimpseonWindow
             var p = _timetable.Periods[_timeSelRow];
             _startPicker.SelectedTime = ToSpan(PeriodField(p, "start"));
             _endPicker.SelectedTime = ToSpan(PeriodField(p, "end"));
+            RebuildDefaultSubjectCombo(TimetableDoc.DefaultSubjectId(p));
+            _timeHideDefaultCheck.IsChecked = TimetableDoc.HideDefault(p);
         }
         else
         {
             var next = _timetable.GetNextStartTime();
             _startPicker.SelectedTime = ToSpan(next);
             _endPicker.SelectedTime = ToSpan(MinStr(ToMin(next) + _timetable.DefaultClassDuration));
+            RebuildDefaultSubjectCombo("");
+            _timeHideDefaultCheck.IsChecked = false;
         }
         _blockSync = false;
     }
 
+    private void RebuildDefaultSubjectCombo(string selectedId)
+    {
+        if (_timeDefaultSubjectCombo is null)
+        {
+            return;
+        }
+        _timeDefaultSubjectCombo.Items.Clear();
+        _timeDefaultSubjectCombo.Items.Add(new ComboBoxItem
+        {
+            Content = Tr("timetable.subject_none"),
+            Tag = "",
+        });
+        var index = 0;
+        var i = 1;
+        foreach (var row in _subject.Rows)
+        {
+            var name = row["name"]?.GetValue<string>() ?? "";
+            var id = row["id"]?.GetValue<string>() ?? "";
+            if (name.Length == 0)
+            {
+                continue;
+            }
+            _timeDefaultSubjectCombo.Items.Add(new ComboBoxItem
+            {
+                Content = name,
+                Tag = id,
+            });
+            if (id == selectedId)
+            {
+                index = i;
+            }
+            i++;
+        }
+        _timeDefaultSubjectCombo.SelectedIndex = index;
+    }
+
+    private void OnDefaultSubjectChanged()
+    {
+        if (_blockSync || _linkageMode || _timeSelRow < 0 || _timeSelRow >= _timetable.Periods.Count)
+        {
+            return;
+        }
+        var p = _timetable.Periods[_timeSelRow];
+        var id = (_timeDefaultSubjectCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+        if (id.Length == 0)
+        {
+            p.Remove("defaultSubject");
+        }
+        else
+        {
+            p["defaultSubject"] = id;
+        }
+        _timetable.Save();
+        RefreshCourseTable();
+    }
+
+    private void OnHideDefaultChanged()
+    {
+        if (_blockSync || _linkageMode || _timeSelRow < 0 || _timeSelRow >= _timetable.Periods.Count)
+        {
+            return;
+        }
+        _timetable.Periods[_timeSelRow]["hideDefault"] = _timeHideDefaultCheck.IsChecked == true;
+        _timetable.Save();
+        RefreshCourseTable();
+    }
+
     // 时间编辑 工具
-    private static bool IsFixed(JsonObject p) => p["fixed"]?.GetValue<bool>() == true;
 
     /// <summary>表单行 左标签右控件</summary>
     private static Grid MakeFieldRow(string label, Control control)
@@ -2099,7 +3381,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         grid.Children.Add(new TextBlock
         {
             Text = label,
-            FontSize = 12.5,
+            FontSize = ScheduleTypography.Body,
             Opacity = 0.75,
             VerticalAlignment = VerticalAlignment.Center,
         });
@@ -2216,16 +3498,80 @@ public partial class ScheduleWindow : GlimpseonWindow
             return;
         }
         var start = _timetable.GetNextStartTime();
+        var startMin = ToMin(start);
+        if (startMin >= DayMinutes)
+        {
+            ShowTimeMsg(Tr("schedule.msg_day_full"));
+            return;
+        }
         var dur = periodType == "课间" ? _timetable.DefaultBreakDuration : _timetable.DefaultClassDuration;
-        var end = MinStr(ToMin(start) + Math.Max(1, dur));
+        var endMin = startMin + Math.Max(1, dur);
+        if (endMin > DayMinutes)
+        {
+            ShowTimeMsg(Tr("schedule.msg_day_full"));
+            return;
+        }
+        var end = MinStr(endMin);
         Log.Info($"[课表窗口] 添加时段: {periodType} {start}~{end}");
         _timetable.AddPeriod(periodType, start, end);
-        _course.Courses[(_timetable.Periods.Count - 1).ToString()] = new JsonObject();
         _timetable.Save();
-        _course.Save();
         RefreshCourseTable();
         // SelectTimeRow 内含重建
         SelectTimeRow(_timetable.Periods.Count - 1);
+    }
+
+    /// <summary>后插时段</summary>
+    private void InsertPeriodAfter(bool isBreak)
+    {
+        if (_linkageMode)
+        {
+            return;
+        }
+        var periodType = isBreak ? "课间" : "上课";
+        if (_timeSelRow < 0 || _timeSelRow >= _timetable.Periods.Count)
+        {
+            AddPeriod(periodType);
+            return;
+        }
+        var selected = _timetable.Periods[_timeSelRow];
+        var start = PeriodField(selected, "end");
+        var dur = isBreak ? _timetable.DefaultBreakDuration : _timetable.DefaultClassDuration;
+        var endMin = ToMin(start) + Math.Max(1, dur);
+        if (endMin > DayMinutes)
+        {
+            ShowTimeMsg(Tr("schedule.msg_day_full"));
+            return;
+        }
+        if (_timeSelRow + 1 < _timetable.Periods.Count)
+        {
+            var nextStart = ToMin(PeriodField(_timetable.Periods[_timeSelRow + 1], "start"));
+            if (endMin > nextStart)
+            {
+                ShowTimeMsg(Tr("timetable.msg_no_space"));
+                return;
+            }
+        }
+        var insertAt = _timeSelRow + 1;
+        _timetable.Periods.Insert(insertAt, new JsonObject
+        {
+            ["id"] = TimetableDoc.NewId(),
+            ["type"] = periodType,
+            ["start"] = start,
+            ["end"] = MinStr(endMin),
+        });
+        foreach (var patch in _master.Patches)
+        {
+            var index = ScheduleRules.ReadPeriod(patch);
+            if (index >= insertAt)
+            {
+                patch["period"] = index + 1;
+            }
+        }
+        _master.Save();
+        _timetable.Save();
+        RefreshTimeTable();
+        SelectTimeRow(insertAt);
+        RefreshCourseTable();
     }
 
     private void OnDeleteSelectedRow()
@@ -2262,12 +3608,47 @@ public partial class ScheduleWindow : GlimpseonWindow
             return;
         }
         Log.Info($"[课表窗口] 删除时段: 索引={periodIdx}");
+        var periodId = _timetable.IdAt(periodIdx);
         _timetable.RemovePeriod(periodIdx);
-        _course.RemovePeriodIndex(periodIdx);
+        foreach (var planName in _master.AllPlanNames())
+        {
+            var path = ScheduleStore.SubPath("course", planName);
+            if (!File.Exists(path))
+            {
+                continue;
+            }
+            var plan = CourseDoc.Load(path);
+            plan.RemovePeriod(periodId);
+            plan.Save();
+        }
+        _master.Patches.RemoveAll(p =>
+        {
+            var id = p["periodId"]?.GetValue<string>() ?? "";
+            return id.Length > 0 ? id == periodId : ScheduleRules.ReadPeriod(p) == periodIdx;
+        });
+        foreach (var patch in _master.Patches)
+        {
+            var id = patch["periodId"]?.GetValue<string>() ?? "";
+            var index = id.Length > 0 ? _timetable.IndexOfId(id) : -1;
+            if (index < 0)
+            {
+                var legacy = ScheduleRules.ReadPeriod(patch);
+                index = legacy > periodIdx ? legacy - 1 : legacy;
+                if (index >= 0 && index < _timetable.Periods.Count)
+                {
+                    patch["periodId"] = _timetable.IdAt(index);
+                }
+            }
+            if (index >= 0)
+            {
+                patch["period"] = index;
+            }
+        }
+        _master.Save();
+        _course = CourseDoc.LoadOrDefault(_master.Course);
         _timeSelRow = Math.Min(periodIdx, _timetable.Periods.Count - 1);
         _courseSelRow = -1;
         _timetable.Save();
-        _course.Save();
         RefreshTimeTable();
         RefreshCourseTable();
     }
@@ -2315,9 +3696,8 @@ public partial class ScheduleWindow : GlimpseonWindow
         _adjustGridHost = new StackPanel();
         var table = new Border
         {
-            BorderBrush = LineBrush,
-            BorderThickness = new Thickness(1),
-            Background = CardBg,
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
             CornerRadius = new CornerRadius(0),
             ClipToBounds = true,
             Child = new ScrollViewer
@@ -2474,6 +3854,12 @@ public partial class ScheduleWindow : GlimpseonWindow
         }
         _adjustGridHost.Children.Clear();
         _adjustCells.Clear();
+        if (_linkageMode)
+        {
+            _adjustGridHost.Children.Add(MakeEmptyState(Tr("schedule.adjust_follow_readonly"), FASymbol.Folder));
+            ShowEditor(_adjustEmpty, _adjustEditHost, false);
+            return;
+        }
         var monday = _adjustMonday;
         var weekInfo = TimetableScheduleProvider.GetWeekInfo();
         var weekNum = ScheduleRules.GetWeekNumber(monday, _master.WeekStart);
@@ -2487,24 +3873,24 @@ public partial class ScheduleWindow : GlimpseonWindow
         var todayDate = DateOnly.FromDateTime(AppUtils.PreciseNow());
         for (var c = 0; c < 7; c++)
         {
-            // 周日起列 对位
-            var key = DayOrder[c];
-            var date = monday.AddDays((c + 6) % 7);
+            // 周一起列 对位
+            var key = TimetableResolver.DayOrder[(c + 1) % 7];
+            var date = monday.AddDays(c);
             var isToday = date == todayDate;
-            var head = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            var head = new StackPanel();
             var dayText = new TextBlock
             {
                 Text = Tr($"timetable.{key}"),
                 FontSize = 12,
                 FontWeight = FontWeight.SemiBold,
-                TextAlignment = TextAlignment.Center,
+                TextAlignment = TextAlignment.Left,
                 Opacity = isToday ? 1 : 0.8,
             };
             var dateText = new TextBlock
             {
                 Text = $"{date:MM-dd}",
                 FontSize = 10,
-                TextAlignment = TextAlignment.Center,
+                TextAlignment = TextAlignment.Left,
                 Opacity = isToday ? 0.9 : 0.5,
             };
             // null盖主题刷 仅今日设色
@@ -2524,16 +3910,16 @@ public partial class ScheduleWindow : GlimpseonWindow
         for (var r = 0; r < nb.Count; r++)
         {
             var periodIdx = nb[r];
-            var rowGrid = new Grid { ColumnDefinitions = new ColumnDefinitions(WeekCols), MinHeight = 42 };
+            var rowGrid = new Grid { ColumnDefinitions = new ColumnDefinitions(WeekCols), MinHeight = 46 };
             var pd = _timetable.Periods[periodIdx];
             var headStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            headStack.Children.Add(new TextBlock { Text = Tr("schedule.period_n", ("n", r + 1)), FontSize = 12, FontWeight = FontWeight.Medium, TextAlignment = TextAlignment.Center });
-            headStack.Children.Add(new TextBlock { Text = $"{PeriodField(pd, "start")}~{PeriodField(pd, "end")}", FontSize = 10, Opacity = 0.55, TextAlignment = TextAlignment.Center });
+            headStack.Children.Add(new TextBlock { Text = Tr("schedule.period_n", ("n", r + 1)), FontSize = 11.5, FontWeight = FontWeight.SemiBold, TextAlignment = TextAlignment.Left });
+            headStack.Children.Add(new TextBlock { Text = $"{PeriodField(pd, "start")}~{PeriodField(pd, "end")}", FontSize = 10.5, Opacity = 0.55, TextAlignment = TextAlignment.Left });
             rowGrid.Children.Add(MakeCell(headStack, r, 0));
             for (var c = 0; c < 7; c++)
             {
-                var date = monday.AddDays((c + 6) % 7);
-                var key = DayOrder[c];
+                var date = monday.AddDays(c);
+                var key = TimetableResolver.DayOrder[(c + 1) % 7];
                 var content = AdjustCellContent(date, periodIdx, key, courseCache);
                 var cell = MakeCell(content.View, r, c + 1, onClick: () => SelectAdjustCell(date, periodIdx));
                 _adjustCells[(date, periodIdx)] = cell;
@@ -2546,15 +3932,14 @@ public partial class ScheduleWindow : GlimpseonWindow
         RefreshAdjustEditor();
     }
 
-    /// <summary>选中/源/今日 只改背景</summary>
+    /// <summary>选中/源 只改背景</summary>
     private void PaintAdjustSelection()
     {
-        var today = DateOnly.FromDateTime(AppUtils.PreciseNow());
         foreach (var (key, cell) in _adjustCells)
         {
             var isSel = key.Date == _adjustSelDate && key.Period == _adjustSelPeriod;
             var isSwapSrc = _adjustSwap is { } s && s.Date == key.Date && s.Period == key.Period;
-            cell.Background = isSel || isSwapSrc ? SelCellBg : key.Date == today ? SelRowBg : Brushes.Transparent;
+            cell.Background = isSel || isSwapSrc ? SelCellBg : Brushes.Transparent;
         }
     }
 
@@ -2564,8 +3949,9 @@ public partial class ScheduleWindow : GlimpseonWindow
     {
         var view = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var ov = ScheduleRules.ResolveOverride(_master, date);
-        var patches = ScheduleRules.ResolvePatches(_master, date, _timetable);
-        var patch = patches.FirstOrDefault(pp => pp.Index == periodIdx);
+        var patches = ScheduleRules.ResolvePatches(_master, date, _timetable, _subject);
+        var periodId = _timetable.IdAt(periodIdx);
+        var patch = patches.FirstOrDefault(pp => pp.PeriodId == periodId);
         string subject;
         string source;
         if (ov is not null && ov.Kind != "plan")
@@ -2584,16 +3970,17 @@ public partial class ScheduleWindow : GlimpseonWindow
             return (view, source, subject, true);
         }
         var courseName = (ov is not null ? ov.CourseName : null)
-                         ?? ScheduleRules.ResolveCourse(_master, date)
+                         ?? ScheduleRules.ResolvePlanName(_master, date, name => LoadCourseCached(name, cache))
                          ?? "";
         var course = LoadCourseCached(courseName, cache);
-        subject = patch is not null && !patch.NeedsCheck ? patch.Subject : course.GetCell(periodIdx, dayKey);
+        var subjectId = patch is not null && !patch.NeedsCheck ? patch.SubjectId : course.GetCell(periodId, dayKey);
+        subject = _subject.NameOf(subjectId);
         if (subject.Length > 0)
         {
             view.Children.Add(new TextBlock
             {
                 Text = subject,
-                FontSize = 12.5,
+                FontSize = ScheduleTypography.Body,
                 TextAlignment = TextAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             });
@@ -2690,23 +4077,30 @@ public partial class ScheduleWindow : GlimpseonWindow
         Log.Info($"[课表窗口] 调课对调: {from.Date:MM-dd}第{from.Period}节 <-> {toDate:MM-dd}第{toPeriod}节");
     }
 
-    private static string DayKeyOf(DateOnly date) => DayOrder[(int)date.DayOfWeek];
+    private static string DayKeyOf(DateOnly date) => TimetableResolver.DayOrder[(int)date.DayOfWeek];
 
     /// <summary>删单节覆盖</summary>
-    private void RemovePatchAt(DateOnly date, int periodIdx) =>
+    private void RemovePatchAt(DateOnly date, int periodIdx)
+    {
+        var periodId = _timetable.IdAt(periodIdx);
         _master.Patches.RemoveAll(p =>
             DateOnly.TryParse(p["date"]?.GetValue<string>(), out var d) && d == date &&
-            ScheduleRules.ReadPeriod(p) == periodIdx);
+            ScheduleRules.ReadPeriodId(p, _timetable) == periodId);
+    }
 
     /// <summary>写单节覆盖 去重</summary>
     private void WritePatch(DateOnly date, int periodIdx, string subject, string room, string expectStart, string note = "")
     {
         RemovePatchAt(date, periodIdx);
+        var periodId = _timetable.IdAt(periodIdx);
+        var subjectId = _subject.ResolveId(subject);
         _master.Patches.Add(new JsonObject
         {
             ["date"] = date.ToString("yyyy-MM-dd"),
             ["period"] = periodIdx,
+            ["periodId"] = periodId,
             ["subject"] = subject,
+            ["subjectId"] = subjectId,
             ["room"] = room,
             ["expectStart"] = expectStart,
             ["note"] = note,
@@ -2823,23 +4217,23 @@ public partial class ScheduleWindow : GlimpseonWindow
         else
         {
             // 仅轮换命中提示
-            var hit = ScheduleRules.ResolveCourse(_master, date);
-            var parity = ScheduleRules.WeekParityLabel(_master, date);
+            var hit = ScheduleRules.ResolvePlanName(_master, date, name => CourseDoc.LoadOrDefault(name));
+            var parity = ScheduleRules.WeekParity(_master, date);
             if (hit is not null && parity is not null)
             {
                 var mark = CourseFilledCount(CourseDoc.LoadOrDefault(hit)) == 0 ? $" ({Tr("schedule.rotation_empty_mark")})" : "";
-                lines.Add($"{parity} → {hit}{mark}");
+                lines.Add($"{ParityText(parity)} → {hit}{mark}");
             }
             else if (hit is null && _master.Courses.Count > 0)
             {
                 lines.Add(Tr("schedule.rotation_none_week"));
             }
         }
-        var patches = ScheduleRules.ResolvePatches(_master, date, _timetable);
+        var patches = ScheduleRules.ResolvePatches(_master, date, _timetable, _subject);
         foreach (var pp in patches)
         {
             var r = NonBreakIndices().IndexOf(pp.Index) + 1;
-            lines.Add($"{Tr("schedule.src_patch")} · {Tr("timetable.period")} {r} → {pp.Subject}{(pp.NeedsCheck ? $" ({Tr("schedule.src_check")})" : "")}{(pp.Note.Length > 0 ? $" [{pp.Note}]" : "")}");
+            lines.Add($"{Tr("schedule.src_patch")} · {Tr("timetable.period")} {r} → {pp.SubjectName}{(pp.NeedsCheck ? $" ({Tr("schedule.src_check")})" : "")}{(pp.Note.Length > 0 ? $" [{pp.Note}]" : "")}");
         }
         return string.Join("\n", lines);
     }
@@ -2863,7 +4257,7 @@ public partial class ScheduleWindow : GlimpseonWindow
 
     private void OnAdjustSaveCell()
     {
-        if (_adjustSelPeriod < 0 || _adjustSelDate == default)
+        if (_linkageMode || _adjustSelPeriod < 0 || _adjustSelDate == default)
         {
             return;
         }
@@ -2880,6 +4274,10 @@ public partial class ScheduleWindow : GlimpseonWindow
 
     private void OnAdjustSwapMode()
     {
+        if (_linkageMode)
+        {
+            return;
+        }
         // 切换式: 再点一次取消
         if (_adjustSwap is not null)
         {
@@ -2903,7 +4301,7 @@ public partial class ScheduleWindow : GlimpseonWindow
     /// <summary>设为默认写命中课表</summary>
     private void OnAdjustSetDefault()
     {
-        if (_adjustSelPeriod < 0 || _adjustSelDate == default)
+        if (_linkageMode || _adjustSelPeriod < 0 || _adjustSelDate == default)
         {
             return;
         }
@@ -2914,30 +4312,32 @@ public partial class ScheduleWindow : GlimpseonWindow
             return;
         }
         var target = (ov is not null ? ov.CourseName : null)
-                     ?? ScheduleRules.ResolveCourse(_master, _adjustSelDate)
+                     ?? ScheduleRules.ResolvePlanName(_master, _adjustSelDate, name => CourseDoc.LoadOrDefault(name))
                      ?? _master.Course;
         if (target.Length == 0)
         {
             return;
         }
-        var patch = ScheduleRules.ResolvePatches(_master, _adjustSelDate, _timetable).FirstOrDefault(pp => pp.Index == _adjustSelPeriod);
+        var periodId = _timetable.IdAt(_adjustSelPeriod);
+        var patch = ScheduleRules.ResolvePatches(_master, _adjustSelDate, _timetable, _subject)
+            .FirstOrDefault(pp => pp.PeriodId == periodId);
         if (patch is null || patch.NeedsCheck)
         {
             return;
         }
         var course = CourseDoc.LoadOrDefault(target);
-        course.SetCell(_adjustSelPeriod, DayKeyOf(_adjustSelDate), patch.Subject);
+        course.SetCell(periodId, DayKeyOf(_adjustSelDate), patch.SubjectId);
         course.Save();
         RemovePatchAt(_adjustSelDate, _adjustSelPeriod);
         _master.Save();
-        Log.Info($"[课表窗口] 设为默认: {target} {_adjustSelDate:MM-dd}第{_adjustSelPeriod}节 = {patch.Subject}");
+        Log.Info($"[课表窗口] 设为默认: {target} {_adjustSelDate:MM-dd}第{_adjustSelPeriod}节 = {patch.SubjectName}");
         _adjustEditorKey = null;
         RefreshAdjustGrid();
     }
 
     private void OnAdjustClearPatch()
     {
-        if (_adjustSelPeriod < 0 || _adjustSelDate == default)
+        if (_linkageMode || _adjustSelPeriod < 0 || _adjustSelDate == default)
         {
             return;
         }
@@ -3022,7 +4422,7 @@ public partial class ScheduleWindow : GlimpseonWindow
     /// <summary>应用整日类型</summary>
     private void OnApplyDayMode()
     {
-        if (_adjustSelDate == default)
+        if (_linkageMode || _adjustSelDate == default)
         {
             return;
         }
@@ -3084,7 +4484,7 @@ public partial class ScheduleWindow : GlimpseonWindow
 
     private void OnAdjustClearDay()
     {
-        if (_adjustSelDate == default)
+        if (_linkageMode || _adjustSelDate == default)
         {
             return;
         }
@@ -3133,7 +4533,8 @@ public partial class ScheduleWindow : GlimpseonWindow
             [
                 (FAIcons.IconCenter(FASymbol.Add, 13), Tr("schedule.add_row"), OnDutyAddRow),
                 (FAIcons.IconCenter(FASymbol.Delete, 13), Tr("schedule.delete_row"), OnDutyDeleteRow),
-            ]);
+            ],
+            MakeSubProfileButton("duty"));
         _dutyCommandBar = commandBar;
 
         _dutyCaption = MakeCaption();
@@ -3151,7 +4552,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         }
         _dutyParityCombo.SelectionChanged += (_, _) => OnDutyEditorChanged("parity");
         _dutyWeekdayCombo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-        foreach (var d in WeekdayOrder)
+        foreach (var d in TimetableScheduleProvider.DisplayDayOrder)
         {
             _dutyWeekdayCombo.Items.Add(Tr($"timetable.{d}"));
         }
@@ -3228,19 +4629,19 @@ public partial class ScheduleWindow : GlimpseonWindow
                 Background = Brushes.Transparent,
                 IsEnabled = !readOnly,
             };
-            foreach (var d in WeekdayOrder)
+            foreach (var d in TimetableScheduleProvider.DisplayDayOrder)
             {
                 weekdayCombo.Items.Add(Tr($"timetable.{d}"));
             }
             var weekday = r["weekday"]?.GetValue<string>() ?? "monday";
-            weekdayCombo.SelectedIndex = Math.Max(0, Array.IndexOf(WeekdayOrder, weekday));
+            weekdayCombo.SelectedIndex = Math.Max(0, Array.IndexOf(TimetableScheduleProvider.DisplayDayOrder, weekday));
             weekdayCombo.SelectionChanged += (_, _) =>
             {
                 if (_blockSync || row >= _duty.Rows.Count)
                 {
                     return;
                 }
-                _duty.Rows[row]["weekday"] = WeekdayOrder[Math.Max(0, weekdayCombo.SelectedIndex)];
+                _duty.Rows[row]["weekday"] = TimetableScheduleProvider.DisplayDayOrder[Math.Max(0, weekdayCombo.SelectedIndex)];
                 _duty.Save();
             };
             var weekdayCell = MakeCell(weekdayCombo, row, 1, onClick: () => SelectDutyCell(row, 1));
@@ -3328,7 +4729,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         _blockSync = true;
         var parityIdx = Array.IndexOf(Parities, r["parity"]?.GetValue<string>() ?? "单周");
         _dutyParityCombo.SelectedIndex = Math.Max(0, parityIdx);
-        var weekdayIdx = Array.IndexOf(WeekdayOrder, r["weekday"]?.GetValue<string>() ?? "monday");
+        var weekdayIdx = Array.IndexOf(TimetableScheduleProvider.DisplayDayOrder, r["weekday"]?.GetValue<string>() ?? "monday");
         _dutyWeekdayCombo.SelectedIndex = Math.Max(0, weekdayIdx);
         _dutyGroupEdit.Text = r["group"]?.GetValue<string>() ?? "";
         _dutyNameEdit.Text = r["name"]?.GetValue<string>() ?? "";
@@ -3357,7 +4758,7 @@ public partial class ScheduleWindow : GlimpseonWindow
                 }
                 break;
             case "weekday":
-                r["weekday"] = WeekdayOrder[Math.Max(0, _dutyWeekdayCombo.SelectedIndex)];
+                r["weekday"] = TimetableScheduleProvider.DisplayDayOrder[Math.Max(0, _dutyWeekdayCombo.SelectedIndex)];
                 if (row < _dutyWeekdayCombos.Count && _dutyWeekdayCombos[row].SelectedIndex != _dutyWeekdayCombo.SelectedIndex)
                 {
                     _blockSync = true;
@@ -3435,7 +4836,7 @@ public partial class ScheduleWindow : GlimpseonWindow
                 (FAIcons.IconCenter(FASymbol.Add, 13), Tr("schedule.add_row"), OnRosterAddRow),
                 (FAIcons.IconCenter(FASymbol.Delete, 13), Tr("schedule.delete_row"), OnRosterDeleteRow),
             ],
-            null,
+            MakeSubProfileButton("roster"),
             MakeMenu(
                 (FAIcons.IconCenter(FASymbol.Import, 13), Tr("schedule.roster_import"), OnRosterImport),
                 (FAIcons.IconCenter(FASymbol.ImportAll, 13), Tr("schedule.roster_export"), OnRosterExport)));
@@ -3818,7 +5219,8 @@ public partial class ScheduleWindow : GlimpseonWindow
             [
                 (FAIcons.IconCenter(FASymbol.Add, 13), Tr("schedule.add_row"), OnSubjectAddRow),
                 (FAIcons.IconCenter(FASymbol.Delete, 13), Tr("schedule.delete_row"), OnSubjectDeleteRow),
-            ]);
+            ],
+            MakeSubProfileButton("subject"));
         _subjectCommandBar = commandBar;
 
         _subjectCaption = MakeCaption();
@@ -3901,7 +5303,7 @@ public partial class ScheduleWindow : GlimpseonWindow
                 {
                     _subject.Rows[row]["name"] = nameEdit.Text ?? "";
                     QueueSubjectSave();
-                    QueueSubjectFlowRebuild();
+                    RebuildSubjectList();
                 }
             };
             var nameCell = MakeCell(nameEdit, row, 0, onClick: () => SelectSubjectCell(row, 0));
@@ -4016,7 +5418,7 @@ public partial class ScheduleWindow : GlimpseonWindow
             case "name":
                 r["name"] = _subjectNameEdit.Text ?? "";
                 SyncEditorField(row, _subjectNameEditors, _subjectNameEdit.Text);
-                QueueSubjectFlowRebuild();
+                RebuildSubjectList();
                 break;
             case "short":
                 r["short"] = _subjectShortEdit.Text ?? "";
@@ -4044,7 +5446,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         _subject.AddRow();
         _subject.Save();
         RefreshSubjectTable();
-        RebuildSubjectFlow();
+        RebuildSubjectList();
         SelectSubjectCell(_subject.Rows.Count - 1, 0);
     }
 
@@ -4058,168 +5460,10 @@ public partial class ScheduleWindow : GlimpseonWindow
         _subject.Save();
         _subjectSelRow = Math.Min(_subjectSelRow, _subject.Rows.Count - 1);
         RefreshSubjectTable();
-        RebuildSubjectFlow();
+        RebuildSubjectList();
     }
 
-    // 档案页
-
-    private Control BuildProfilePage()
-    {
-        // 新建常驻 低频收菜单
-        var isGlimpseonSource = Config.ProfileSource.Value == "Glimpseon";
-        _addMasterBtn = MakeTextToolButton(FAIcons.IconCenter(FASymbol.Add, 13), Tr("schedule.profile_add"), OnAddMaster);
-        _addMasterBtn.IsVisible = isGlimpseonSource;
-        var moreMenu = MakeMenu(
-            (FAIcons.IconCenter(FASymbol.Download, 14), Tr("schedule.profile_import"), OnImportMaster),
-            (FAIcons.IconCenter(FASymbol.Folder, 14), Tr("schedule.open_folder"), OnOpenFolder));
-        _importMasterBtn = (MenuItem)moreMenu.Items[0]!;
-        _importMasterBtn.IsVisible = isGlimpseonSource;
-        var cmdRow = MakeToolRow([], null, moreMenu, _addMasterBtn);
-
-        // 课表来源选择
-        _sourceCombo = new ComboBox { MinWidth = 150, HorizontalAlignment = HorizontalAlignment.Stretch };
-        _sourceCombo.Items.Add("Glimpseon");
-        _sourceCombo.Items.Add("ClassIsland");
-        _sourceCombo.Items.Add("ClassWidgets");
-        // 提供者显示名 重名补 id
-        var pluginProviders = PluginService.ScheduleProviders.ToList();
-        var duplicatedNames = pluginProviders
-            .GroupBy(x => x.Value.Name)
-            .Where(g => g.Count() > 1)
-            .Select(g => g.Key)
-            .ToHashSet(StringComparer.Ordinal);
-        foreach (var p in pluginProviders)
-        {
-            var label = duplicatedNames.Contains(p.Value.Name)
-                ? $"{p.Value.Name} ({p.Value.PluginId})"
-                : p.Value.Name;
-            _sourceCombo.Items.Add(label);
-        }
-        var buildSource = Config.ProfileSource.Value ?? "";
-        if (buildSource.StartsWith("plugin:", StringComparison.Ordinal))
-        {
-            var key = buildSource["plugin:".Length..];
-            var pIdx = pluginProviders.FindIndex(x => x.Key == key || x.Value.PluginId == key);
-            _sourceCombo.SelectedIndex = pIdx >= 0 ? 3 + pIdx : 0;
-        }
-        else
-        {
-            _sourceCombo.SelectedIndex = buildSource switch
-            {
-                "classisland" => 1,
-                "classwidgets" => 2,
-                _ => 0,
-            };
-        }
-        _sourceCombo.SelectionChanged += (_, _) =>
-        {
-            if (_blockSync)
-            {
-                return;
-            }
-            string source;
-            var sel = _sourceCombo.SelectedIndex;
-            if (sel >= 3 && sel - 3 < pluginProviders.Count)
-            {
-                source = "plugin:" + pluginProviders[sel - 3].Key;
-            }
-            else
-            {
-                source = sel switch
-                {
-                    1 => "classisland",
-                    2 => "classwidgets",
-                    _ => "Glimpseon",
-                };
-            }
-            Log.Info($"[课表窗口] 切换档案来源: {source}");
-            Config.ProfileSource.Value = source;
-            SwitchSource(source);
-        };
-        ToolTip.SetTip(_sourceCombo, Tr("timetable.profile_source"));
-
-        // 右: 来源+绑定
-        _profileSummary = new StackPanel { Spacing = 5 };
-        var rightInner = new StackPanel
-        {
-            Spacing = 8,
-            Margin = new Thickness(16, 14, 16, 14),
-            Children =
-            {
-                new TextBlock { Text = Tr("timetable.profile_source"), FontSize = 12, Opacity = 0.65 },
-                _sourceCombo,
-                new Separator { Margin = new Thickness(0, 6, 0, 4) },
-                _profileSummary,
-            },
-        };
-        var right = MakeCardFrame(rightInner);
-
-        // 左: 总档案卡片列表
-        _mastersHost = new StackPanel { Margin = new Thickness(12, 12, 12, 12) };
-        var left = MakeCardFrame(new ScrollViewer
-        {
-            Content = _mastersHost,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        });
-
-        var root = MakePage(Tr("schedule.tab_profile"), MakeCaption(Tr("schedule.profile_sub")), cmdRow, Tr("schedule.profile_editor_title"), left, right);
-        RebuildMasters();
-        return root;
-    }
-
-    /// <summary>右栏档案绑定</summary>
-    private void RebuildProfileSummary()
-    {
-        if (_profileSummary is null)
-        {
-            return;
-        }
-        _profileSummary.Children.Clear();
-        _profileSummary.Children.Add(new TextBlock
-        {
-            Text = _master.Name,
-            FontSize = 13.5,
-            FontWeight = FontWeight.Medium,
-            Margin = new Thickness(0, 0, 0, 4),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        });
-        (string Type, string Name)[] rows =
-        [
-            (Tr("schedule.sub_course"), _master.Course),
-            (Tr("schedule.sub_timetable"), _master.Timetable),
-            (Tr("schedule.sub_duty"), _master.Duty),
-            (Tr("schedule.sub_subject"), _master.Subject),
-            (Tr("schedule.sub_roster"), _master.Roster),
-        ];
-        foreach (var (type, name) in rows)
-        {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("68,*") };
-            row.Children.Add(new TextBlock { Text = type, FontSize = 12, Opacity = 0.5 });
-            var value = new TextBlock
-            {
-                Text = name.Length > 0 ? name : Tr("schedule.sub_unbound"),
-                FontSize = 12,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            };
-            Grid.SetColumn(value, 1);
-            row.Children.Add(value);
-            _profileSummary.Children.Add(row);
-        }
-    }
-
-    private void RebuildMasters()
-    {
-        if (_mastersHost is null)
-        {
-            return;
-        }
-        _mastersHost.Children.Clear();
-        foreach (var name in VisibleMasters())
-        {
-            _mastersHost.Children.Add(BuildMasterCard(name));
-        }
-        RebuildProfileSummary();
-    }
+    // 档案列表
 
     /// <summary>按来源过滤可见总档案</summary>
     private List<string> VisibleMasters()
@@ -4233,403 +5477,12 @@ public partial class ScheduleWindow : GlimpseonWindow
         };
     }
 
-    private Control BuildMasterCard(string name)
-    {
-        var currentActive = ActiveMasterItem().Value == name;
-        var usedBy = new List<string>();
-        if (Config.ScheduleProfile.Value == name)
-        {
-            usedBy.Add("Glimpseon");
-        }
-        if (Config.ScheduleProfileCi.Value == name)
-        {
-            usedBy.Add("ClassIsland");
-        }
-        if (Config.ScheduleProfileCw.Value == name)
-        {
-            usedBy.Add("ClassWidgets");
-        }
-        var master = name == _master.Name ? _master : ScheduleStore.LoadMaster(name);
-        var followItem = FollowItemOf(name);
-        var followMode = followItem is { Value: true };
-        var isSourceOwned = followItem is not null;
-
-        var card = new StackPanel { Spacing = 10 };
-        card.Margin = new Thickness(0);
-
-        // 头行
-        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        foreach (var src in usedBy)
-        {
-            var srcKey = src == "Glimpseon" ? "Glimpseon" : src == "ClassIsland" ? "classisland" : "classwidgets";
-            var isCurrentSource = currentActive && Config.ProfileSource.Value == srcKey;
-            var accent = Common.ParseAccentColor(Config.ThemeColor.Value);
-            header.Children.Add(new Border
-            {
-                Background = isCurrentSource ? new SolidColorBrush(Color.FromArgb(38, accent.R, accent.G, accent.B)) : new SolidColorBrush(Colors.Gray, 0.12),
-                BorderBrush = isCurrentSource ? new SolidColorBrush(Color.FromArgb(110, accent.R, accent.G, accent.B)) : new SolidColorBrush(Colors.Gray, 0.25),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(8, 1, 8, 1),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
-                {
-                    Text = $"{src} · {Tr("schedule.profile_in_use")}",
-                    FontSize = 11,
-                    Foreground = isCurrentSource ? AccentBrush : new SolidColorBrush(Colors.Gray, 0.8),
-                },
-            });
-        }
-        header.Children.Add(new TextBlock
-        {
-            Text = name,
-            FontSize = 15,
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var ops = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        if (!currentActive && !isSourceOwned)
-        {
-            ops.Children.Add(MakeSmallButton(Tr("schedule.profile_use"), () => UseMaster(name)));
-        }
-        ops.Children.Add(MakeToolButton(FASymbol.Edit, Tr("schedule.profile_rename"), () => RenameMaster(name)));
-        ops.Children.Add(MakeToolButton(FASymbol.Copy, Tr("schedule.profile_copy"), () => { ScheduleStore.CopyMaster(name); RebuildMasters(); }));
-        if (!isSourceOwned)
-        {
-            ops.Children.Add(MakeToolButton(FASymbol.Delete, Tr("schedule.profile_delete"), () => DeleteMaster(name)));
-        }
-        ops.Children.Add(MakeToolButton(AppIcons.Save, Tr("schedule.profile_export"), () => ExportMaster(name)));
-        header.Children.Add(ops);
-
-        // CI/CW 模式选择器
-        if (followItem is not null)
-        {
-            var modeCombo = new ComboBox
-            {
-                MinWidth = 160,
-                VerticalAlignment = VerticalAlignment.Center,
-                FontSize = 12,
-            };
-            modeCombo.Items.Add(Tr("schedule.follow_mode_follow"));
-            modeCombo.Items.Add(Tr("schedule.follow_mode_edit"));
-            modeCombo.SelectedIndex = followItem.Value ? 0 : 1;
-            ToolTip.SetTip(modeCombo, Tr("schedule.follow_mode"));
-            var follow = followItem;
-            modeCombo.SelectionChanged += (_, _) =>
-            {
-                var wantEdit = modeCombo.SelectedIndex == 1;
-                if (follow.Value == !wantEdit)
-                {
-                    return;
-                }
-                follow.Value = !wantEdit;
-                if (wantEdit)
-                {
-                    // 自编辑起点=外部快照
-                    PersistFollowSnapshot();
-                }
-                AfterSubChanged();
-                ApplySourceMode(Config.ProfileSource.Value);
-            };
-            header.Children.Add(modeCombo);
-        }
-        card.Children.Add(header);
-
-        if (followMode)
-        {
-            var srcName = Config.ScheduleProfileCi.Value == name ? "ClassIsland" : "ClassWidgets";
-            card.Children.Add(new TextBlock
-            {
-                Text = Tr("schedule.follow_hint", ("src", srcName)),
-                FontSize = 11,
-                Opacity = 0.5,
-                TextWrapping = TextWrapping.Wrap,
-            });
-        }
-
-        // 分档案行
-        var subHost = new StackPanel { Spacing = 2, IsEnabled = !followMode };
-        foreach (var type in ScheduleStore.SubTypes)
-        {
-            // 课表多行 余为单绑定
-            subHost.Children.Add(type == "course" ? BuildCourseRow(master) : BuildSubRow(master, type));
-        }
-        card.Children.Add(subHost);
-
-        // 周期空缺
-        var gaps = ScheduleRules.RotationGaps(master);
-        if (gaps.Count > 0)
-        {
-            var names = string.Join(" / ", gaps.Select(g => g.Total == 2
-                ? (g.Div == 1 ? Tr("schedule.rotation_div_odd") : Tr("schedule.rotation_div_even"))
-                : Tr("schedule.rotation_week_chip", ("n", g.Div))));
-            card.Children.Add(new TextBlock
-            {
-                Text = Tr("schedule.rotation_gap", ("weeks", names)),
-                FontSize = 11,
-                Foreground = new SolidColorBrush(Color.FromRgb(0xEF, 0x9F, 0x27)),
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 6, 0, 0),
-            });
-        }
-
-        return MakeCard(card, new Thickness(16, 12, 16, 12));
-    }
-
-    /// <summary>课表单双周行</summary>
-    private Control BuildCourseRow(ScheduleProfile master)
-    {
-        var subs = ScheduleStore.ListSubs("course");
-        var doubleWeek = WeekCourseOf(master, 2).Length > 0;
-
-        // 按钮贴右
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        Grid.SetColumn(left, 0);
-        row.Children.Add(left);
-        left.Children.Add(new TextBlock
-        {
-            Text = Tr("schedule.sub_course"),
-            Width = 90,
-            FontSize = 13,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-
-        // 勾=双周
-        var chkDouble = new CheckBox
-        {
-            Content = Tr("schedule.week_mode_double"),
-            IsChecked = doubleWeek,
-            MinWidth = 0,
-            FontSize = 13,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        chkDouble.IsCheckedChanged += (_, _) =>
-        {
-            if (chkDouble.IsChecked != doubleWeek)
-            {
-                SwitchWeekMode(master, chkDouble.IsChecked == true);
-            }
-        };
-        left.Children.Add(chkDouble);
-
-        if (!doubleWeek)
-        {
-            left.Children.Add(MakeCourseCombo(subs, master.Course, pick => BindSub(master.Name, "course", pick)));
-        }
-        else
-        {
-            // 单前双后
-            var single = WeekCourseOf(master, 1);
-            var dual = WeekCourseOf(master, 2);
-            left.Children.Add(WeekCaption(Tr("schedule.week_mode_single")));
-            left.Children.Add(MakeCourseCombo(subs, single, pick => SetWeekCourse(master, 1, pick)));
-            left.Children.Add(WeekCaption(Tr("schedule.week_mode_double")));
-            left.Children.Add(MakeCourseCombo(subs, dual, pick => SetWeekCourse(master, 2, pick)));
-        }
-
-        var ops = BuildSubOps(master.Name, "course", master.Course);
-        Grid.SetColumn(ops, 1);
-        row.Children.Add(ops);
-        return row;
-    }
-
-    /// <summary>行内标注</summary>
-    private static TextBlock WeekCaption(string text) => new()
-    {
-        Text = text,
-        FontSize = 12,
-        Opacity = 0.7,
-        VerticalAlignment = VerticalAlignment.Center,
-    };
-
-    private ComboBox MakeCourseCombo(List<string> subs, string bound, Action<string> changed)
-    {
-        var combo = new ComboBox
-        {
-            MinWidth = 200,
-            FontSize = 12,
-            HorizontalAlignment = HorizontalAlignment.Left,
-        };
-        foreach (var sub in subs)
-        {
-            combo.Items.Add(sub);
-        }
-        combo.SelectedIndex = Math.Max(0, subs.IndexOf(bound));
-        combo.SelectionChanged += (_, _) =>
-        {
-            if (_blockSync || combo.SelectedIndex < 0 || combo.SelectedIndex >= subs.Count)
-            {
-                return;
-            }
-            changed(subs[combo.SelectedIndex]);
-        };
-        return combo;
-    }
-
-    /// <summary>周次对应课表</summary>
-    private static string WeekCourseOf(ScheduleProfile master, int div)
-    {
-        foreach (var c in master.Courses)
-        {
-            if ((c["weekTotal"]?.GetValue<int>() ?? 0) == 2 && (c["weekDiv"]?.GetValue<int>() ?? 0) == div)
-            {
-                return c["course"]?.GetValue<string>() ?? "";
-            }
-        }
-        return div == 1 ? master.Course : "";
-    }
-
-    /// <summary>写入周次课表</summary>
-    private void SetWeekCourse(ScheduleProfile master, int div, string course)
-    {
-        JsonObject? entry = null;
-        foreach (var c in master.Courses)
-        {
-            if ((c["weekTotal"]?.GetValue<int>() ?? 0) == 2 && (c["weekDiv"]?.GetValue<int>() ?? 0) == div)
-            {
-                entry = c;
-                break;
-            }
-        }
-        if (entry is null)
-        {
-            entry = new JsonObject { ["course"] = course, ["weekDiv"] = div, ["weekTotal"] = 2 };
-            master.Courses.Add(entry);
-        }
-        else
-        {
-            entry["course"] = course;
-        }
-        if (div == 1 && course.Length > 0)
-        {
-            master.Course = course;
-        }
-        master.Save();
-        Log.Info($"[课表窗口] 第 {div} 周课表: {course}");
-        RebuildMasters();
-    }
-
-    /// <summary>单双周切换</summary>
-    private void SwitchWeekMode(ScheduleProfile master, bool toDouble)
-    {
-        if (toDouble)
-        {
-            // 只动2周轮换 保3/4周
-            master.Courses.RemoveAll(c => (c["weekTotal"]?.GetValue<int>() ?? 0) == 2);
-            var first = master.Course;
-            // 优先选有内容的表
-            var second = ScheduleStore.ListSubs("course")
-                .Where(s => s != first)
-                .OrderByDescending(s => CourseFilledCount(CourseDoc.LoadOrDefault(s)))
-                .FirstOrDefault() ?? "";
-            if (second.Length == 0)
-            {
-                // 无余表 新建空表
-                second = ScheduleStore.NextSubName("course");
-                new CourseDoc { Name = second }.Save();
-            }
-            master.Courses.Add(new JsonObject { ["course"] = first, ["weekDiv"] = 1, ["weekTotal"] = 2 });
-            master.Courses.Add(new JsonObject { ["course"] = second, ["weekDiv"] = 2, ["weekTotal"] = 2 });
-            Log.Info($"[课表窗口] 切换双周: 单周={first} 双周={second}");
-        }
-        else
-        {
-            // 清2周轮换 保3/4周
-            var keep = WeekCourseOf(master, 1);
-            master.Courses.RemoveAll(c => (c["weekTotal"]?.GetValue<int>() ?? 0) == 2);
-            if (keep.Length > 0)
-            {
-                master.Course = keep;
-            }
-            Log.Info($"[课表窗口] 切换单周: {master.Course}");
-        }
-        master.Save();
-        RebuildMasters();
-    }
-
-    /// <summary>分档案行操作</summary>
-    private Control BuildSubOps(string masterName, string type, string bound)
-    {
-        var ops = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        ops.Children.Add(MakeToolButton(FASymbol.Add, Tr("schedule.sub_new"), () => CreateSubFor(masterName, type)));
-        ops.Children.Add(MakeToolButton(FASymbol.Edit, Tr("schedule.profile_rename"), () => RenameSub(type, bound)));
-        ops.Children.Add(MakeToolButton(FASymbol.Delete, Tr("schedule.profile_delete"), () => DeleteSub(type, bound)));
-        var moreBtn = new Button { Content = "⋯", Width = 30, Height = 30, Padding = new Thickness(0), FontSize = 14 };
-        ToolTip.SetTip(moreBtn, Tr("schedule.sub_more"));
-        var menu = new FAMenuFlyout();
-        var copyItem = new FAMenuFlyoutItem { Text = Tr("schedule.profile_copy"), IconSource = FAIcons.IconSource(FASymbol.Copy) };
-        copyItem.Click += (_, _) => { if (bound.Length > 0) { ScheduleStore.CopySub(type, bound); } AfterSubChanged(); };
-        var importItem = new FAMenuFlyoutItem { Text = Tr("schedule.sub_import"), IconSource = FAIcons.IconSource(FASymbol.Download) };
-        importItem.Click += (_, _) => ImportSubTo(masterName, type);
-        var exportItem = new FAMenuFlyoutItem { Text = Tr("schedule.profile_export"), IconSource = FAIcons.IconSourceGlyph("E74E") };
-        exportItem.Click += (_, _) => ExportSub(type, bound);
-        menu.Items.Add(copyItem);
-        menu.Items.Add(importItem);
-        menu.Items.Add(exportItem);
-        moreBtn.Flyout = menu;
-        ops.Children.Add(moreBtn);
-        return ops;
-    }
-
-    private Control BuildSubRow(ScheduleProfile master, string type)
-    {
-        var label = Tr($"schedule.sub_{type}");
-        var bound = type switch
-        {
-            "timetable" => master.Timetable,
-            "duty" => master.Duty,
-            "roster" => master.Roster,
-            _ => master.Subject,
-        };
-        var subs = ScheduleStore.ListSubs(type);
-
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("90,220,*,Auto"), MinHeight = 34 };
-        row.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 13,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-
-        var combo = new ComboBox
-        {
-            MinWidth = 210,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            FontSize = 12,
-        };
-        combo.Items.Add(Tr("schedule.sub_unbound"));
-        foreach (var s in subs)
-        {
-            combo.Items.Add(s);
-        }
-        var idx = bound.Length == 0 ? 0 : subs.IndexOf(bound) + 1;
-        combo.SelectedIndex = idx;
-        var masterName = master.Name;
-        combo.SelectionChanged += (_, _) =>
-        {
-            if (_blockSync)
-            {
-                return;
-            }
-            var pick = combo.SelectedIndex <= 0 ? "" : subs[combo.SelectedIndex - 1];
-            BindSub(masterName, type, pick);
-        };
-        Grid.SetColumn(combo, 1);
-        row.Children.Add(combo);
-
-        // 低频操作收进 Flyout
-        var ops = BuildSubOps(masterName, type, bound);
-        Grid.SetColumn(ops, 3);
-        row.Children.Add(ops);
-        return row;
-    }
-
     private void AfterSubChanged()
     {
         LoadActive();
         RefreshAllPages();
-        RebuildMasters();
+        RefreshProfileList();
+        RefreshSubProfileButtons();
     }
 
     private void UseMaster(string name)
@@ -4638,7 +5491,8 @@ public partial class ScheduleWindow : GlimpseonWindow
         ActiveMasterItem().Value = name;
         LoadActive();
         RefreshAllPages();
-        RebuildMasters();
+        RefreshProfileList();
+        RefreshSubProfileButtons();
         Log.Info($"[课表窗口] 已启用总档案: {name} 来源={Config.ProfileSource.Value}");
     }
 
@@ -4648,16 +5502,12 @@ public partial class ScheduleWindow : GlimpseonWindow
         LoadActive();
         RefreshAllPages();
         ApplySourceMode(source);
-        var isGlimpseon = source == "Glimpseon";
-        if (_addMasterBtn is not null)
+        if (_profileButton is not null)
         {
-            _addMasterBtn.IsVisible = isGlimpseon;
+            _profileButton.Flyout = BuildProfileFlyout();
         }
-        if (_importMasterBtn is not null)
-        {
-            _importMasterBtn.IsVisible = isGlimpseon;
-        }
-        RebuildMasters();
+        RefreshProfileList();
+        RefreshSubProfileButtons();
     }
 
     private void OnAddMaster()
@@ -4667,7 +5517,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         master.RepairBindings();
         master.Save();
         Log.Info($"[课表窗口] 已新建总档案: {name}");
-        RebuildMasters();
+        RefreshProfileList();
     }
 
     private void BindSub(string masterName, string type, string pick)
@@ -4677,8 +5527,6 @@ public partial class ScheduleWindow : GlimpseonWindow
         {
             case "course":
                 master.Course = pick;
-                // 同步 div=1 条目
-                SyncSingleWeek(master, pick);
                 break;
             case "timetable": master.Timetable = pick; break;
             case "duty": master.Duty = pick; break;
@@ -4741,7 +5589,7 @@ public partial class ScheduleWindow : GlimpseonWindow
             Config.ScheduleProfileCw.Value = newName;
         }
         LoadActive();
-        RebuildMasters();
+        RefreshProfileList();
     }
 
     private async void DeleteMaster(string name)
@@ -4772,7 +5620,7 @@ public partial class ScheduleWindow : GlimpseonWindow
             LoadActive();
             RefreshAllPages();
         }
-        RebuildMasters();
+        RefreshProfileList();
     }
 
     private async void RenameSub(string type, string oldName)
@@ -4809,7 +5657,15 @@ public partial class ScheduleWindow : GlimpseonWindow
         {
             return;
         }
+        var wasCurrent = SubProfileName(type) == name;
         ScheduleStore.DeleteSub(type, name);
+        if (wasCurrent)
+        {
+            // 删的是当前绑定 自动切到剩余第一个
+            var rest = ScheduleStore.ListSubs(type);
+            BindSub(_master.Name, type, rest.Count > 0 ? rest[0] : "");
+            return;
+        }
         AfterSubChanged();
     }
 
@@ -4866,39 +5722,12 @@ public partial class ScheduleWindow : GlimpseonWindow
                 return;
             }
             ScheduleProfile.ImportBundle(bundle, ScheduleStore.NextMasterName());
-            RebuildMasters();
+            RefreshProfileList();
             Log.Info($"[课表窗口] 已导入总档案: {files[0].Path.LocalPath}");
         }
         catch (Exception e)
         {
             Log.Error($"[课表窗口] 导入总档案失败: {e.Message}");
-        }
-    }
-
-    private async void ExportSub(string type, string name)
-    {
-        if (OwnerWindow is null || name.Length == 0)
-        {
-            return;
-        }
-        try
-        {
-            var file = await OwnerWindow.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
-            {
-                Title = Tr("schedule.profile_export"),
-                SuggestedFileName = $"{name}.json",
-                FileTypeChoices = [new FilePickerFileType("JSON") { Patterns = ["*.json"] }],
-            });
-            if (file is null)
-            {
-                return;
-            }
-            File.Copy(ScheduleStore.SubPath(type, name), file.Path.LocalPath, true);
-            Log.Info($"[课表窗口] 导出分档案: {type}/{name} -> {file.Path.LocalPath}");
-        }
-        catch (Exception e)
-        {
-            Log.Error($"[课表窗口] 导出分档案失败: {e.Message}");
         }
     }
 
@@ -4948,13 +5777,17 @@ public partial class ScheduleWindow : GlimpseonWindow
             _cwBridge.Stop();
             _linkageTimer?.Stop();
             _courseEditorCard.IsVisible = true;
+            _courseNormalPanel.IsVisible = true;
             _linkagePanel.IsVisible = false;
+            _courseAutoAdvance.IsVisible = true;
         }
         else
         {
             _linkageMode = true;
-            _courseEditorCard.IsVisible = false;
+            _courseEditorCard.IsVisible = true;
+            _courseNormalPanel.IsVisible = false;
             _linkagePanel.IsVisible = true;
+            _courseAutoAdvance.IsVisible = false;
             if (source == "classisland")
             {
                 _activeBridge = _ciBridge;
@@ -4984,16 +5817,19 @@ public partial class ScheduleWindow : GlimpseonWindow
         if (_dutyEditorCard is { } dec) dec.IsEnabled = interactive;
         if (_subjectEditorCard is { } sec) sec.IsEnabled = interactive;
         if (_rosterEditorCard is { } rec) rec.IsEnabled = interactive;
+        if (_adjustEditHost is not null) _adjustEditHost.IsEnabled = interactive;
         UpdateCaptions();
 
         if (follow)
         {
             RefreshLinkageTable();
+            RefreshAdjustGrid();
         }
         else
         {
             RefreshCourseTable();
             RefreshTimeTable();
+            RefreshAdjustGrid();
         }
     }
 
@@ -5005,8 +5841,7 @@ public partial class ScheduleWindow : GlimpseonWindow
         {
             _courseCaption.Text = _linkageMode
                 ? $"{Tr("schedule.course_title")} · {followName}"
-                : $"{Tr("schedule.course_title")} · {_course.Name}";
-            RebuildCourseWeekSwitch();
+                : $"{Tr("schedule.course_title")} · {_master.AllPlanNames().Count} {Tr("schedule.plan_count_unit")}";
         }
         if (_timeCaption is not null)
         {
@@ -5048,17 +5883,21 @@ public partial class ScheduleWindow : GlimpseonWindow
         if (week is not null)
         {
             var monday = week.GetValueOrDefault(1) ?? [];
+            var periodIds = new List<string>();
             for (var i = 0; i < monday.Count; i++)
             {
                 var r = monday[i];
+                var id = TimetableDoc.NewId();
+                periodIds.Add(id);
                 follow.Periods.Add(new JsonObject
                 {
+                    ["id"] = id,
                     ["type"] = r.IsBreak ? "课间" : "上课",
                     ["start"] = r.StartTime,
                     ["end"] = r.EndTime,
                 });
             }
-            // wd Mon=1..Sun=7 → DayOrder 周日起列
+            // wd Mon=1..Sun=7
             for (var wd = 1; wd <= 7; wd++)
             {
                 var rows = week.GetValueOrDefault(wd) ?? [];
@@ -5066,7 +5905,7 @@ public partial class ScheduleWindow : GlimpseonWindow
                 {
                     if (!rows[i].IsBreak && rows[i].Subject.Length > 0)
                     {
-                        course.SetCell(i, DayOrder[wd % 7], rows[i].Subject);
+                        course.SetCell(periodIds[i], TimetableResolver.DayOrder[wd % 7], _subject.ResolveId(rows[i].Subject));
                     }
                 }
             }
@@ -5075,21 +5914,27 @@ public partial class ScheduleWindow : GlimpseonWindow
         {
             var dayKey = DayKeyOf(DateOnly.FromDateTime(AppUtils.PreciseNow()));
             var rows = _followRows ?? [];
+            var periodIds = new List<string>();
             for (var i = 0; i < rows.Count; i++)
             {
                 var r = rows[i];
+                var id = TimetableDoc.NewId();
+                periodIds.Add(id);
                 follow.Periods.Add(new JsonObject
                 {
+                    ["id"] = id,
                     ["type"] = r.IsBreak ? "课间" : "上课",
                     ["start"] = r.StartTime,
                     ["end"] = r.EndTime,
                 });
                 if (!r.IsBreak)
                 {
-                    course.SetCell(i, dayKey, r.Subject);
+                    course.SetCell(periodIds[i], dayKey, _subject.ResolveId(r.Subject));
                 }
             }
         }
+        follow.EnsureIds();
+        course.Timetable = follow.Name;
         _followTimetable = follow;
         _followCourse = course;
         _timetable = follow;
@@ -5113,7 +5958,13 @@ public partial class ScheduleWindow : GlimpseonWindow
             timetable.Save();
             var course = CourseDoc.LoadOrDefault(_master.Course);
             course.Courses = CloneCourses(_followCourse.Courses);
+            course.Timetable = _master.Timetable;
+            course.Rule = CourseDoc.NewRule();
             course.Save();
+            _subject.Save();
+            _master.EnsurePlans();
+            _master.Save();
+            _course = course;
             Log.Info($"[课表窗口] 外部配置快照已固化: {_master.Name} 时段={timetable.Periods.Count}");
         }
         catch (Exception e)
@@ -5150,8 +6001,9 @@ public partial class ScheduleWindow : GlimpseonWindow
             return;
         }
 
-        // 结构变化全量重建
+        // 结构重建 内容镜像
         var structureChanged = _followRows is null || _followRows.Count != schedule.Count;
+        var contentChanged = false;
         if (!structureChanged)
         {
             for (var i = 0; i < schedule.Count; i++)
@@ -5163,10 +6015,16 @@ public partial class ScheduleWindow : GlimpseonWindow
                     structureChanged = true;
                     break;
                 }
+                if (_followRows[i].Subject != schedule[i].Subject ||
+                    _followRows[i].Teacher != schedule[i].Teacher ||
+                    _followRows[i].BreakName != schedule[i].BreakName)
+                {
+                    contentChanged = true;
+                }
             }
         }
         _followRows = schedule;
-        if (structureChanged)
+        if (structureChanged || contentChanged)
         {
             RebuildFollowDocs();
         }
@@ -5182,7 +6040,7 @@ public partial class ScheduleWindow : GlimpseonWindow
                 _linkageTable.Items.Add(new TextBlock
                 {
                     Text = line,
-                    FontSize = 12,
+                    FontSize = ScheduleTypography.Caption,
                     Margin = new Thickness(4),
                     Foreground = rowItem.IsCurrent ? new SolidColorBrush(Color.Parse("#30c361")) : Brushes.Gray,
                     FontWeight = rowItem.IsCurrent ? FontWeight.SemiBold : FontWeight.Normal,

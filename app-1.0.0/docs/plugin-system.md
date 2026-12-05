@@ -83,7 +83,7 @@ data/
 | core/AppConfig.cs | 修改 | 新增 Plugins/MarketSource 配置项 (默认官方索引 raw 地址) |
 | ui/HomeView.axaml.cs | 修改 | 构造中 RegisterBatch(内置) 之后追加 RegisterBatch(PluginService.PluginComponentDefinitions) |
 | ui/Components/Core/StyleWidgetFactory.cs | 修改 | Create 开头前置插件工厂查询 TimetableScheduleProvider.GetTodaySchedule 增插件来源分发 |
-| ui/ScheduleWindow.axaml.cs | 修改 | 档案页来源下拉动态追加插件提供者选项 |
+| ui/ScheduleWindow.axaml.cs | 修改 | 档案浮层来源下拉动态追加插件提供者选项 |
 | ui/SettingsWindow.axaml | 修改 | 追加 NavPlugins 页签 (Tag="plugins") |
 | ui/SettingsWindow.axaml.cs | 修改 | NavItems / SetNavLabels / BuildPages 追加插件页 BuildPluginsPage (已安装/市场分区切换) |
 | locale/zh_CN.json 等 | 修改 | settings.plugins.* 与 market 词条 三语言 |
@@ -333,7 +333,7 @@ if (pluginWidget is not null)
 4. 非本地来源 > 现有 LinkageBridge/ClassWidgetsBridge 分发 (不变)
 5. 本地档案读取 (不变)
 
-UI 接线 (ScheduleWindow 档案页 `_sourceCombo`)
+UI 接线 (ScheduleWindow 档案浮层来源下拉)
 
 - 构建时在三个固定项后追加 `PluginService.ScheduleProviders` 的显示名 (重名时补 pluginId)
 - SelectedIndex 映射扩展: 前三项不变 第 3+i 项 > `"plugin:" + providerKey`
@@ -522,7 +522,7 @@ zh_CN 基准 (zh_TW/en_US 键集完全一致, 新增/删除词条三语同步)
 | 设置 > 插件 | 列表出现示例插件 状态已加载 |
 | 关闭开关 > 重启 | 状态未启用 日志不计入加载 |
 | 重新启用 > 重启 | 恢复已加载 |
-| 课表窗口档案页 | 来源下拉出现「示例课表」选中后课表组件显示插件数据 |
+| 课表窗口档案浮层 | 来源下拉出现「示例课表」选中后课表组件显示插件数据 |
 | 组件库 | Tools 分类出现「示例组件」双击添加到主页可拖拽 |
 | 右下角 | PushAnnouncement 的公告弹出 (ShowNotification 默认不写公告板) |
 | 导入损坏包 (无 manifest) | InfoBar 报错 宿主不崩 |

@@ -466,44 +466,93 @@ public partial class SettingsWindow : GlimpseonWindow
         return stack;
     }
 
-    /// <summary>开学第一周周一</summary>
-    private Control BuildWeekStartCard()
+    /// <summary>开学日期</summary>
+    private Control BuildStartDateCard()
     {
         var masterName = Config.ScheduleProfile.Value;
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var picker = new DatePicker { Width = 168, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        // 空态规避英文占位
-        var btn = new Button { Content = Tr("schedule.rotation_weekstart_pick"), MinWidth = 96 };
-        var hint = new TextBlock { FontSize = 11, Opacity = 0.55, VerticalAlignment = VerticalAlignment.Center };
+        var picker = new CalendarDatePicker
+        {
+            Width = 180,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            PlaceholderText = Tr("settings.week_start_pick"),
+        };
+        var hint = new TextBlock
+        {
+            FontSize = 12,
+            Opacity = 0.75,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var note = new TextBlock
+        {
+            Text = Tr("settings.week_start_where"),
+            FontSize = 11.5,
+            Opacity = 0.55,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var syncing = false;
+
+        void UpdateHint(ScheduleProfile master)
+        {
+            var today = DateOnly.FromDateTime(AppUtils.PreciseNow());
+            var week = ScheduleRules.GetWeekNumber(today, master.WeekStart);
+            if (week is > 0)
+            {
+                var parity = ScheduleRules.WeekParity(master, today) switch
+                {
+                    "odd" => AppUtils.Tr("schedule.week_mode_single"),
+                    "even" => AppUtils.Tr("schedule.week_mode_double"),
+                    _ => null,
+                };
+                hint.Text = parity is null
+                    ? AppUtils.Tr("settings.week_start_now", ("week", week.Value))
+                    : AppUtils.Tr("settings.week_start_now_parity", ("week", week.Value), ("parity", parity));
+            }
+            else
+            {
+                hint.Text = Tr("settings.week_start_unset");
+            }
+        }
 
         void Load()
         {
             var master = ScheduleStore.LoadMaster(masterName);
-            var picked = ScheduleRules.ParseWeekStart(master.WeekStart);
-            picker.SelectedDate = picked is { } ws ? new DateTimeOffset(ws.ToDateTime(TimeOnly.MinValue)) : null;
-            picker.IsVisible = picked is not null;
-            btn.IsVisible = picked is null;
-            var week = picked is null ? 0 : ScheduleRules.GetWeekNumber(DateOnly.FromDateTime(AppUtils.PreciseNow()), master.WeekStart) ?? 0;
-            hint.Text = week > 0 ? AppUtils.Tr("settings.week_start_now", ("week", week)) : "";
+            syncing = true;
+            picker.SelectedDate = DateOnly.TryParse(master.WeekStart, out var picked)
+                ? picked.ToDateTime(TimeOnly.MinValue)
+                : null;
+            syncing = false;
+            UpdateHint(master);
         }
 
-        btn.Click += (_, _) =>
-        {
-            picker.IsVisible = true;
-            btn.IsVisible = false;
-        };
         picker.SelectedDateChanged += (_, _) =>
         {
+            if (syncing || picker.SelectedDate is not { } value)
+            {
+                return;
+            }
             var master = ScheduleStore.LoadMaster(masterName);
-            master.WeekStart = picker.SelectedDate?.ToString("yyyy-MM-dd") ?? "";
+            master.WeekStart = DateOnly.FromDateTime(value).ToString("yyyy-MM-dd");
+            // 单双周仅由日期决定
+            master.WeekOffsets.Clear();
             master.Save();
-            Log.Info($"[设置] 开学第一周周一: {masterName} {master.WeekStart}");
-            Load();
+            Log.Info($"[设置] 开学日期: {masterName} {master.WeekStart}");
+            UpdateHint(master);
         };
-        panel.Children.Add(picker);
-        panel.Children.Add(btn);
-        panel.Children.Add(hint);
+
         Load();
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            Children = { picker, hint },
+        };
+        var panel = new StackPanel
+        {
+            Spacing = 4,
+            Children = { row, note },
+        };
         return Card(FASymbol.Calendar, Tr("settings.week_start"), Tr("settings.week_start_desc"), panel);
     }
 
@@ -564,7 +613,7 @@ public partial class SettingsWindow : GlimpseonWindow
         stack.Children.Add(CardSpin(FASymbol.Zoom, Tr("settings.time_offset"), Tr("settings.time_offset_desc"), Config.TimeOffset, -9999, 9999));
         // 课表的周次基准 归时间页
         stack.Children.Add(SectionHeader(Tr("settings.group_course")));
-        stack.Children.Add(BuildWeekStartCard());
+        stack.Children.Add(BuildStartDateCard());
 
         // 自动偏移: 开关 + 增量(
         var autoToggle = new ToggleSwitch { IsChecked = Config.AutoTimeOffsetEnabled.Value, OnContent = null, OffContent = null };

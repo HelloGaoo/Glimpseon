@@ -94,7 +94,11 @@ DragDrop 允许 + Pointer 事件 Tunnel 挂接 (Pressed/Moved/Released/Wheel)
 
 ## 7 ScheduleWindow — 课程表窗口
 
-- 自己看
+- 六个页签 > 课表 时间表 调课 值周表 花名册 学科
+- 课表页 > WeekScheduleView 周投影 > 列头日期与计划名 + 单元格状态 + 双击科目弹层
+- 时间表页 > 24 小时画布 > 块整体拖动 + 相邻分界拖动 + 默认科目 + 默认隐藏 + 后插时段
+- 调课页 > 整日覆盖 + 单节补丁 + 对调 + 设为默认 > 跟随外部配置时只读
+- 计划模型 > CourseDoc.rule weekday/weekDiv/weekTotal > TimetableCell 时段ID与科目ID > 旧索引与名称在 EnsureMigrated 迁移
 
 ## 8 DownloadView — 软件下载页
 

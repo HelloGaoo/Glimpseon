@@ -119,10 +119,10 @@ public static class TimetableScheduleProvider
         try
         {
             var (master, timetable) = LoadActiveMasterTimetable();
-            var now = AppUtils.PreciseNow();
-            var dayName = DayKey(((int)now.DayOfWeek + 6) % 7 + 1);
-            var nowTime = TimeOnly.FromDateTime(now);
-            result.AddRange(BuildDayRows(master, timetable, DateOnly.FromDateTime(now), dayName, true, nowTime, _ => ""));
+            var subject = SubjectDoc.LoadOrDefault(master.Subject);
+            var view = TimetableResolver.BuildDay(master, DateOnly.FromDateTime(AppUtils.PreciseNow()),
+                subject, timetable);
+            result.AddRange(RowsFromDayView(master, view, id => subject.TeacherOf(id)));
         }
         catch (Exception e)
         {
@@ -131,41 +131,51 @@ public static class TimetableScheduleProvider
         return result;
     }
 
-    /// <summary>单日行 整日占位 / 课间名 / patch 标记</summary>
-    private static List<ScheduleRow> BuildDayRows(ScheduleProfile master, TimetableDoc timetable, DateOnly date,
-        string dayKey, bool isToday, TimeOnly nowTime, Func<string, string> teacherOf)
+    /// <summary>投影转行</summary>
+    private static List<ScheduleRow> RowsFromDayView(
+        ScheduleProfile master,
+        DayPlanView view,
+        Func<string, string> teacherOf)
     {
-        var rows = new List<ScheduleRow>();
-        var (course, wholeDay) = ResolveDayCourse(master, date);
-        if (wholeDay is not null)
+        if (view.IsWholeDay &&
+            ScheduleRules.ResolveOverride(master, view.Date) is { } hit)
         {
-            // 整日占位 场次优先
-            rows.AddRange(WholeDayRows(wholeDay, isToday, nowTime));
-            return rows;
+            var now = AppUtils.PreciseNow();
+            return WholeDayRows(hit, DateOnly.FromDateTime(now) == view.Date, TimeOnly.FromDateTime(now));
         }
-        var patches = ScheduleRules.ResolvePatches(master, date, timetable);
+        var rows = new List<ScheduleRow>();
         var classCounter = 0;
-        for (var i = 0; i < timetable.Periods.Count; i++)
+        foreach (var period in view.Periods)
         {
-            var p = timetable.Periods[i];
-            var start = p["start"]?.GetValue<string>() ?? "";
-            var end = p["end"]?.GetValue<string>() ?? "";
-            var ptype = p["type"]?.GetValue<string>() ?? "";
-            var isCurrent = isToday &&
-                            TimeOnly.TryParse(start, out var st) && TimeOnly.TryParse(end, out var et) &&
-                            st <= nowTime && nowTime < et;
-            if (ptype is "课间" or "活动")
+            var cell = view.CellOf(period.Id);
+            var isCurrent = cell?.IsCurrent == true;
+            if (period.IsBreak)
             {
-                // BreakName ← name ?? type
-                var bname = p["name"]?.GetValue<string>() ?? "";
-                rows.Add(new ScheduleRow("", "", start, end, 0, isCurrent, true, bname.Length > 0 ? bname : ptype));
+                var breakName = cell is { BreakName.Length: > 0 } ? cell.BreakName : period.Type;
+                rows.Add(new ScheduleRow("", "", period.Start, period.End, 0, isCurrent, true, breakName));
                 continue;
             }
             classCounter++;
-            var patch = patches.FirstOrDefault(pp => pp.Index == i);
-            var subject = patch is not null && !patch.NeedsCheck ? patch.Subject : course.GetCell(i, dayKey);
-            var mark = patch is null ? null : patch.NeedsCheck ? ScheduleMark.Check : ScheduleMark.Patch;
-            rows.Add(new ScheduleRow(subject, teacherOf(subject), start, end, classCounter, isCurrent, false, "", mark));
+            if (period.HideDefault && !isCurrent)
+            {
+                continue;
+            }
+            if (cell is { Enabled: false })
+            {
+                rows.Add(new ScheduleRow("—", "", period.Start, period.End, classCounter, false, false, ""));
+                continue;
+            }
+            var mark = cell?.Badge is { Length: > 0 } ? cell.Badge : null;
+            rows.Add(new ScheduleRow(
+                cell?.SubjectName ?? "",
+                teacherOf(cell?.SubjectId ?? ""),
+                period.Start,
+                period.End,
+                classCounter,
+                isCurrent,
+                false,
+                "",
+                mark));
         }
         return rows;
     }
@@ -216,35 +226,23 @@ public static class TimetableScheduleProvider
         try
         {
             var (master, timetable) = LoadActiveMasterTimetable();
-            // 学科档补教师名
+            var subject = SubjectDoc.LoadOrDefault(master.Subject);
             var teachers = new Dictionary<string, string>();
-            try
+            foreach (var r in subject.Rows)
             {
-                var subject = SubjectDoc.LoadOrDefault(master.Subject);
-                foreach (var r in subject.Rows)
+                var id = r["id"]?.GetValue<string>() ?? "";
+                var teacher = r["teacher"]?.GetValue<string>() ?? "";
+                if (id.Length > 0 && teacher.Length > 0)
                 {
-                    var name = r["name"]?.GetValue<string>() ?? "";
-                    var teacher = r["teacher"]?.GetValue<string>() ?? "";
-                    if (name.Length > 0 && teacher.Length > 0)
-                    {
-                        teachers[name] = teacher;
-                    }
+                    teachers[id] = teacher;
                 }
             }
-            catch (Exception e)
-            {
-                Log.Debug($"[课表组件] 学科教师读取失败: {e.Message}");
-            }
             var now = AppUtils.PreciseNow();
-            var nowTime = TimeOnly.FromDateTime(now);
-            var todayKey = DayKey(((int)now.DayOfWeek + 6) % 7 + 1);
-            var mondayDate = DateOnly.FromDateTime(now).AddDays(-(((int)now.DayOfWeek + 6) % 7));
+            var weekView = TimetableResolver.BuildWeek(master, DateOnly.FromDateTime(now), subject, timetable);
             for (var wd = 1; wd <= 7; wd++)
             {
-                var dayKey = DayKey(wd);
-                var dayDate = mondayDate.AddDays(wd - 1);
-                result[dayKey] = BuildDayRows(master, timetable, dayDate, dayKey, dayKey == todayKey, nowTime,
-                    s => teachers.GetValueOrDefault(s, ""));
+                var view = weekView.Days[wd - 1];
+                result[DayKey(wd)] = RowsFromDayView(master, view, id => teachers.GetValueOrDefault(id, ""));
             }
         }
         catch (Exception e)
@@ -269,9 +267,9 @@ public static class TimetableScheduleProvider
         _ => "sunday",
     };
 
-    /// <summary>周日首列展示列序</summary>
+    /// <summary>周一起列展示列序</summary>
     public static readonly string[] DisplayDayOrder =
-        ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+        ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
     /// <summary>按 key 找提供者 兼容裸 id</summary>
     private static (string PluginId, string Name, Func<List<ScheduleRow>> Provider)? ResolvePluginProvider(string key)
@@ -340,6 +338,7 @@ public static class TimetableScheduleProvider
         {
             ScheduleStore.EnsureDefaults();
             var master = ScheduleStore.LoadMaster(ActiveScheduleItem().Value);
+            ScheduleStore.EnsureMigrated(master);
             // 过期覆盖回收
             if (master.CleanExpiredDateRules(AppUtils.PreciseNow()))
             {
@@ -355,23 +354,7 @@ public static class TimetableScheduleProvider
         }
     }
 
-    /// <summary>当日课表 覆盖→轮换→回落</summary>
-    private static (CourseDoc Course, ScheduleRules.DayOverride? WholeDay) ResolveDayCourse(ScheduleProfile master, DateOnly date)
-    {
-        var ov = ScheduleRules.ResolveOverride(master, date);
-        if (ov is not null && ov.Kind != "plan")
-        {
-            // exam/holiday 占位 课程档回落仅作占位
-            var fallback = ScheduleRules.ResolveCourse(master, date) ?? "";
-            return (CourseDoc.LoadOrDefault(fallback), ov);
-        }
-        var courseName = (ov is not null && ov.CourseName.Length > 0 ? ov.CourseName : null)
-                         ?? ScheduleRules.ResolveCourse(master, date)
-                         ?? "";
-        return (CourseDoc.LoadOrDefault(courseName), null);
-    }
-
-    /// <summary>整日占位行 sessions 优先</summary>
+    /// <summary>整日占位行</summary>
     private static List<ScheduleRow> WholeDayRows(ScheduleRules.DayOverride hit, bool isToday, TimeOnly nowTime)
     {
         var rows = new List<ScheduleRow>();
@@ -396,7 +379,7 @@ public static class TimetableScheduleProvider
     // 派生值 TTL 缓存 防每帧读盘
     private static readonly Dictionary<string, (object? Value, DateTime At)> DerivedCache = [];
 
-    /// <summary>派生值缓存 5s 过期</summary>
+    /// <summary>派生缓存</summary>
     private static T? Cached<T>(string key, Func<T?> factory)
     {
         if (DerivedCache.TryGetValue(key, out var hit) && (AppUtils.PreciseNow() - hit.At).TotalSeconds < 5)
@@ -408,7 +391,7 @@ public static class TimetableScheduleProvider
         return value;
     }
 
-    /// <summary>当前周次 + 奇偶</summary>
+    /// <summary>周次信息</summary>
     public static (int Week, string? Parity)? GetWeekInfo() => Cached<(int Week, string? Parity)?>("week", () =>
     {
         try
@@ -417,7 +400,7 @@ public static class TimetableScheduleProvider
             var master = ScheduleStore.LoadMaster(ActiveScheduleItem().Value);
             var today = DateOnly.FromDateTime(AppUtils.PreciseNow());
             var week = ScheduleRules.GetWeekNumber(today, master.WeekStart);
-            return week is null ? null : (week.Value, ScheduleRules.WeekParityLabel(master, today));
+            return week is null ? null : (week.Value, ScheduleRules.WeekParity(master, today));
         }
         catch (Exception e)
         {
@@ -428,7 +411,13 @@ public static class TimetableScheduleProvider
 
     /// <summary>周次标签</summary>
     public static string? GetWeekLabel() => GetWeekInfo() is { } w
-        ? AppUtils.Tr("schedule.rotation_week_chip", ("n", w.Week)) + (string.IsNullOrEmpty(w.Parity) ? "" : $" · {w.Parity}")
+        ? AppUtils.Tr("schedule.rotation_week_chip", ("n", w.Week)) +
+          (w.Parity switch
+          {
+              "odd" => $" · {AppUtils.Tr("schedule.week_mode_single")}",
+              "even" => $" · {AppUtils.Tr("schedule.week_mode_double")}",
+              _ => "",
+          })
         : null;
 
     /// <summary>档案预备分钟 null=未配</summary>
@@ -493,9 +482,10 @@ public static class TimetableScheduleProvider
                 }
                 continue;
             }
-            // 连堂合并 仅渲染层
+            // 连堂合并
             if (nodes.Count > 0 &&
                 row.Mark is null &&
+                nodes[^1]["break"] is null &&
                 nodes[^1]["name"] is string prevName && prevName == row.Subject)
             {
                 nodes[^1]["end"] = row.EndTime;

@@ -188,7 +188,7 @@ flowchart LR
 
 ## 6 Schedule.cs — 总档案与分档案
 
-总档案 data/profile/schedule/总档案-{N}.json 绑定四类分档案:
+总档案 data/profile/schedule/总档案-{N}.json 绑定五类分档案与计划列表
 
 ```json
 {
@@ -196,20 +196,26 @@ flowchart LR
   "course": "课表-1",
   "timetable": "时间表-1",
   "duty": "值周表-1",
-  "subject": "学科-1"
+  "subject": "学科-1",
+  "roster": "花名册-1",
+  "plans": ["课表-1", "课表-周三"]
 }
 ```
 
-- 分档案目录 > course/课表-{N}.json timetable/时间表-{N}.json duty/值周表-{N}.json subject/学科-{N}.json
-- TimetableDoc > periods+默认时长 AddPeriod/RemovePeriod/GetNextStartTime
-- CourseDoc > courses 键=时段索引 值={monday..sunday} GetCell/SetCell/RemovePeriodIndex (删除位丢弃 后键前移)
-- DutyDoc > rows [{parity 单双周, weekday 星期几(存 monday..sunday 键), group 小组, name 姓名, role 职责}]
-- SubjectDoc > rows [{name 科目, short 简写, teacher 老师, outdoor 室外}]
-- ScheduleProfile > ExportBundle 捆绑全部绑定分档案 ImportBundle 解包写入自动改名 RepairBindings 缺档补建
-- ScheduleStore > ListMasters/ListSubs NextMasterName/NextSubName Rename/Delete/Copy (重命名与删除同步全部总档案引用) ImportSub EnsureDefaults (空库建默认结构 活动总档案失效自动校正)
+- 分档案目录 > course/课表-{N}.json timetable/时间表-{N}.json duty/值周表-{N}.json subject/学科-{N}.json roster/花名册-{N}.json
+- TimetableDoc > periods [{id type start end name fixed defaultSubject hideDefault}] + 默认时长 AddPeriod/RemovePeriod/GetNextStartTime
+- CourseDoc 即课表计划 > timetable 时间表名 + rule {weekday weekDiv weekTotal} + courses 键=时段ID 值={monday..sunday 科目ID} + disabled 停课键 {periodId|day}
+- SubjectDoc > rows [{id name short teacher outdoor color}] IdOfName/NameOf/ResolveId 负责名称与 ID 互转 旧名称迁移
+- DutyDoc > rows [{parity weekday group name role}]
+- RosterDoc > rows [{no name}]
+- ScheduleProfile > plans 计划列表 + courses 旧轮换引用 + overrides 整日覆盖 + patches 单节补丁
+- ScheduleRules > ResolvePlanName 按 星期 与 周次 选择最具体计划 + ResolvePatches 按 periodId 与 subjectId 解析
+- TimetableResolver > BuildDay/BuildWeek 输出 DayPlanView WeekPlanView TimetableCell 供编辑器与组件共用
+- ScheduleStore > 原子写盘 临时文件清理 EnsureMigrated 旧格式迁移 (索引改时段 ID 名称改科目 ID) Rename/Delete 同步 plans 引用
 - 每来源独立活动总档案 > Timetable/ScheduleProfile (Glimpseon) ScheduleProfileCi (ClassIsland 首选名 总档案-CI) ScheduleProfileCw (ClassWidgets 首选名 总档案-CW) 失效自动校正 缺档自动补建
-- CI/CW 档案状态 > ScheduleProfileCiFollow/ScheduleProfileCwFollow (默认 true 跟随外部配置) 跟随态分档案只读实时跟随桥接数据 自编辑态停同步可本地配置 (课表组件 GetTodaySchedule 按状态分发 桥接实例复用 Start 重入保护)
-- 活动总档案 Config.Timetable/ScheduleProfile 课表组件经 LoadActiveMasterTimetable+ResolveDayCourse 读取 (轮换/整日覆盖解析) 读取失败返回空档
+- CI/CW 档案状态 > ScheduleProfileCiFollow/ScheduleProfileCwFollow (默认 true 跟随外部配置) 跟随态分档案只读实时跟随桥接数据 自编辑态停同步可本地配置
+- 跟随态调课 > ApplySourceMode 将调课页置为只读并展示不可调课提示 写入入口全部拦截
+- 课表页 > ui/Timetable/WeekScheduleView 只读投影 + 列头日期与计划 + 单元格状态 + 双击科目弹层
 
 ## 7 Linkage.cs — 外部联动
 

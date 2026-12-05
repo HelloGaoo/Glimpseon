@@ -29,7 +29,9 @@ app-1.0.0/
     Paths.cs                  目录推导
     Constants.cs              资源常量
     Record.cs                 版本管理
-    Schedule.cs               总档案+分档案模型
+    Schedule.cs               总档案+分档案+计划模型
+    Timetable/
+      TimetableResolver.cs    课表投影与日期解析
     Linkage.cs                联动桥
     Downloader.cs             下载器
     Updater.cs                更新器
@@ -52,6 +54,7 @@ app-1.0.0/
     MainWindow                主窗口
     HomeView                  主界面
     Components/               组件系统分域模块
+    Timetable/                周课表投影视图与单元格控件
     WallpaperView             壁纸页
     ScheduleWindow            课程表窗口
     DownloadView              下载页

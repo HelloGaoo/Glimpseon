@@ -207,7 +207,6 @@ public sealed class TimetableNowLessonWidget : WidgetCardBase
                 break;
             }
         }
-
         // 课前播报: 课间中 且 距下节课开始 <= prepare_minutes
         ScheduleRow? prepareRow = null;
         if (currentRow is { IsBreak: true })

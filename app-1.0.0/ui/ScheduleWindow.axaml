@@ -6,6 +6,57 @@
         Title="课程表"
         Width="1280" Height="800"
         MinWidth="960" MinHeight="620">
+  <ui:GlimpseonWindow.Resources>
+    <ControlTheme x:Key="ChipListBoxItemTheme" TargetType="ListBoxItem">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="ContainerBorder"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    Padding="8,0"
+                    Height="28"
+                    CornerRadius="14"
+                    Background="{DynamicResource ControlFillColorTransparentBrush}">
+              <ContentPresenter Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                VerticalAlignment="Center" />
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="Margin" Value="2" />
+      <Style Selector="^[IsSelected=True] /template/ Border#ContainerBorder">
+        <Setter Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+        <Setter Property="TextElement.Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+      </Style>
+      <Style Selector="^:pointerover /template/ Border#ContainerBorder">
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+      </Style>
+    </ControlTheme>
+    <ControlTheme x:Key="ChipListBoxTheme" TargetType="ListBox">
+      <Setter Property="ItemsPanel">
+        <ItemsPanelTemplate>
+          <WrapPanel Orientation="Horizontal" />
+        </ItemsPanelTemplate>
+      </Setter>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBox">
+            <ScrollViewer>
+              <ItemsPresenter ItemsPanel="{TemplateBinding ItemsPanel}" />
+            </ScrollViewer>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Setter Property="ItemContainerTheme" Value="{StaticResource ChipListBoxItemTheme}" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Padding" Value="0" />
+    </ControlTheme>
+  </ui:GlimpseonWindow.Resources>
   <Grid RowDefinitions="Auto,*">
     <!-- 标题行 -->
     <Border Grid.Row="0" Height="48" Margin="0,0,8,0">
@@ -21,50 +72,64 @@
         <Border Grid.Column="3" Width="140" />
       </Grid>
     </Border>
-    <fa:FANavigationView Grid.Row="1" x:Name="Nav"
-                         PaneDisplayMode="Top"
-                         IsPaneToggleButtonVisible="False"
-                         IsBackButtonVisible="False"
-                         IsSettingsVisible="False"
-                         AlwaysShowHeader="False"
-                         SelectionChanged="OnNavSelectionChanged">
-      <fa:FANavigationView.MenuItems>
-        <fa:FANavigationViewItem x:Name="NavCourse" Tag="course">
-          <fa:FANavigationViewItem.IconSource>
-            <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE8A1;" FontSize="20" />
-          </fa:FANavigationViewItem.IconSource>
-        </fa:FANavigationViewItem>
-        <fa:FANavigationViewItem x:Name="NavTime" Tag="time">
-          <fa:FANavigationViewItem.IconSource>
-            <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE823;" FontSize="20" />
-          </fa:FANavigationViewItem.IconSource>
-        </fa:FANavigationViewItem>
-        <fa:FANavigationViewItem x:Name="NavAdjust" Tag="adjust">
-          <fa:FANavigationViewItem.IconSource>
-            <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE787;" FontSize="20" />
-          </fa:FANavigationViewItem.IconSource>
-        </fa:FANavigationViewItem>
-        <fa:FANavigationViewItem x:Name="NavDuty" Tag="duty">
-          <fa:FANavigationViewItem.IconSource>
-            <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE716;" FontSize="20" />
-          </fa:FANavigationViewItem.IconSource>
-        </fa:FANavigationViewItem>
-        <fa:FANavigationViewItem x:Name="NavRoster" Tag="roster">
-          <fa:FANavigationViewItem.IconSource>
-            <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE779;" FontSize="20" />
-          </fa:FANavigationViewItem.IconSource>
-        </fa:FANavigationViewItem>
-        <fa:FANavigationViewItem x:Name="NavSubject" Tag="subject">
-          <fa:FANavigationViewItem.IconSource>
-            <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE82D;" FontSize="20" />
-          </fa:FANavigationViewItem.IconSource>
-        </fa:FANavigationViewItem>
-        <fa:FANavigationViewItem x:Name="NavProfile" Tag="profile">
-          <fa:FANavigationViewItem.IconSource>
-            <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE888;" FontSize="20" />
-          </fa:FANavigationViewItem.IconSource>
-        </fa:FANavigationViewItem>
-      </fa:FANavigationView.MenuItems>
-    </fa:FANavigationView>
+    <Grid Grid.Row="1">
+      <fa:FANavigationView x:Name="Nav"
+                           PaneDisplayMode="Top"
+                           IsPaneToggleButtonVisible="False"
+                           IsBackButtonVisible="False"
+                           IsSettingsVisible="False"
+                           AlwaysShowHeader="False"
+                           SelectionChanged="OnNavSelectionChanged">
+        <fa:FANavigationView.MenuItems>
+          <fa:FANavigationViewItem x:Name="NavCourse" Tag="course">
+            <fa:FANavigationViewItem.IconSource>
+              <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE8A1;" FontSize="20" />
+            </fa:FANavigationViewItem.IconSource>
+          </fa:FANavigationViewItem>
+          <fa:FANavigationViewItem x:Name="NavTime" Tag="time">
+            <fa:FANavigationViewItem.IconSource>
+              <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE823;" FontSize="20" />
+            </fa:FANavigationViewItem.IconSource>
+          </fa:FANavigationViewItem>
+          <fa:FANavigationViewItem x:Name="NavAdjust" Tag="adjust">
+            <fa:FANavigationViewItem.IconSource>
+              <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE787;" FontSize="20" />
+            </fa:FANavigationViewItem.IconSource>
+          </fa:FANavigationViewItem>
+          <fa:FANavigationViewItem x:Name="NavDuty" Tag="duty">
+            <fa:FANavigationViewItem.IconSource>
+              <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE716;" FontSize="20" />
+            </fa:FANavigationViewItem.IconSource>
+          </fa:FANavigationViewItem>
+          <fa:FANavigationViewItem x:Name="NavRoster" Tag="roster">
+            <fa:FANavigationViewItem.IconSource>
+              <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE779;" FontSize="20" />
+            </fa:FANavigationViewItem.IconSource>
+          </fa:FANavigationViewItem>
+          <fa:FANavigationViewItem x:Name="NavSubject" Tag="subject">
+            <fa:FANavigationViewItem.IconSource>
+              <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE82D;" FontSize="20" />
+            </fa:FANavigationViewItem.IconSource>
+          </fa:FANavigationViewItem>
+        </fa:FANavigationView.MenuItems>
+      </fa:FANavigationView>
+      <!-- 档案工具栏 -->
+      <StackPanel x:Name="ProfileToolbar"
+                  Orientation="Horizontal"
+                  Spacing="2"
+                  HorizontalAlignment="Right"
+                  VerticalAlignment="Top"
+                  Height="48"
+                  Margin="0,0,8,0" />
+    </Grid>
+    <!-- 消息条 -->
+    <StackPanel x:Name="ToastHost"
+                Grid.RowSpan="2"
+                Spacing="8"
+                Width="380"
+                Margin="0,56,16,0"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                Panel.ZIndex="200" />
   </Grid>
 </ui:GlimpseonWindow>
