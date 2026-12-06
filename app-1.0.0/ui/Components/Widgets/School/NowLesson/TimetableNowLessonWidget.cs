@@ -184,7 +184,7 @@ public sealed class TimetableNowLessonWidget : WidgetCardBase
     private void Refresh()
     {
         var schedule = TimetableScheduleProvider.GetTodaySchedule();
-        var now = AppUtils.PreciseNow();
+        var now = PreviewSamples.TimetableNow;
         // 控件值优先 回落档案
         if (!_prepareFromConfig && TimetableScheduleProvider.GetProfilePrepareMinutes() is { } fromProfile)
         {
@@ -266,9 +266,10 @@ public sealed class TimetableNowLessonWidget : WidgetCardBase
         var scale = _fontScale / 100.0;
         _countdownText.FontSize = CardText.ByHeight(h, 0.11 * scale, WidgetType.Label, 18);
         _timeProgressText.FontSize = CardText.ByHeight(h, 0.095 * scale, WidgetType.Micro, WidgetType.Title);
-        var sideSize = CardText.ByHeight(h / 4.0, 0.48 * scale, WidgetType.Micro, WidgetType.Title);
+        var sideSize = CardText.ByHeight(h / 4.0, 0.48 * scale, WidgetType.Label, WidgetType.Title);
         _teacherText.FontSize = sideSize;
-        _timeText.FontSize = sideSize;
+        // 时间+周次一行最长 单独降到微字 避免右侧第 N 周被截断
+        _timeText.FontSize = WidgetType.Micro;
         _nextText.FontSize = sideSize;
         _subjectText.Margin = new Thickness(0, h < 110 ? 0 : WidgetSpace.Gap, 0, WidgetSpace.GapXs);
 

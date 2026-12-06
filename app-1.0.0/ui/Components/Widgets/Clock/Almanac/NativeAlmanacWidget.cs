@@ -58,24 +58,24 @@ public sealed class NativeAlmanacWidget : WidgetCardBase
 {
     private static Color T(string key, bool dark) => dark ? key switch
     {
-        "fg" => NativeTheme.Rgba(255, 255, 255, 0.87),
-        "muted" => NativeTheme.Rgba(255, 255, 255, 0.62),
-        "faint" => NativeTheme.Rgba(255, 255, 255, 0.38),
-        "term_c" => NativeTheme.Rgba(255, 255, 255, 0.80),
+        "fg" => Colors.White,
+        "muted" => NativeTheme.Rgba(255, 255, 255, 0.78),
+        "faint" => NativeTheme.Rgba(255, 255, 255, 0.55),
+        "term_c" => Colors.White,
         "yi" => NativeTheme.Parse("#e0554b"),
-        "ji" => NativeTheme.Parse("#6f6f6f"),
-        "div" => NativeTheme.Rgba(255, 255, 255, 0.18),
+        "ji" => NativeTheme.Parse("#b8b8b8"),
+        "div" => NativeTheme.Rgba(255, 255, 255, 0.22),
         "accent" => NativeTheme.Parse("#e08a80"),
         _ => Colors.White,
     } : key switch
     {
-        "fg" => NativeTheme.Rgba(40, 40, 40, 0.88),
-        "muted" => NativeTheme.Rgba(40, 40, 40, 0.62),
-        "faint" => NativeTheme.Rgba(40, 40, 40, 0.40),
-        "term_c" => NativeTheme.Rgba(40, 40, 40, 0.80),
+        "fg" => Colors.Black,
+        "muted" => NativeTheme.Rgba(0, 0, 0, 0.78),
+        "faint" => NativeTheme.Rgba(0, 0, 0, 0.55),
+        "term_c" => Colors.Black,
         "yi" => NativeTheme.Parse("#cf3838"),
-        "ji" => NativeTheme.Parse("#3c3c3c"),
-        "div" => NativeTheme.Rgba(0, 0, 0, 0.15),
+        "ji" => NativeTheme.Parse("#4d4d4d"),
+        "div" => NativeTheme.Rgba(0, 0, 0, 0.20),
         "accent" => NativeTheme.Parse("#b8483d"),
         _ => Colors.Black,
     };
@@ -262,7 +262,7 @@ public sealed class NativeAlmanacWidget : WidgetCardBase
     private void ApplyPalette()
     {
         var dark = IsDarkNow;
-        _sdate.Foreground = new SolidColorBrush(T("faint", dark));
+        _sdate.Foreground = new SolidColorBrush(T("muted", dark));
         _label.Foreground = new SolidColorBrush(T("muted", dark));
         _lunar.Foreground = new SolidColorBrush(T("fg", dark));
         _gzYear.Foreground = new SolidColorBrush(T("muted", dark));

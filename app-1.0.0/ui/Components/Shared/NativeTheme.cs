@@ -55,8 +55,9 @@ public static class NativeTheme
 {
     // 自绘控件文字统一用 App 字体(内嵌 HarmonyOS Sans) 勿用系统字体名 否则与主程序不一致
     public static readonly FontFamily AppFont = Common.AppFontFamily;
-    public const string SerifFont = "Georgia, Times New Roman, serif";
-    public const string MonoFont = "Consolas, Courier New, monospace";
+    // 统一字体
+    public static readonly string SerifFont = WidgetFonts.Ui.ToString();
+    public static readonly string MonoFont = WidgetFonts.Num.ToString();
 
     public static Color Rgba(int r, int g, int b, double a) =>
         Color.FromArgb((byte)Math.Round(Math.Clamp(a, 0, 1) * 255), (byte)r, (byte)g, (byte)b);

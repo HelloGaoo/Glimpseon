@@ -132,7 +132,7 @@ internal sealed class TimerPill : Border
                     : _hover
                         ? new SolidColorBrush(p.Text, 0.055)
                         : Brushes.Transparent;
-                _label.Foreground = Active || _hover ? CardInk.Fg(p) : CardInk.Muted(p);
+                _label.Foreground = CardInk.Fg(p);
                 _label.FontWeight = Active ? WidgetWeight.Title : WidgetWeight.Body;
                 break;
             default:
@@ -141,7 +141,7 @@ internal sealed class TimerPill : Border
                     : _hover
                         ? new SolidColorBrush(p.Text, 0.085)
                         : new SolidColorBrush(p.Text, 0.055);
-                _label.Foreground = Active || _hover ? CardInk.Fg(p) : CardInk.Muted(p);
+                _label.Foreground = CardInk.Fg(p);
                 _label.FontWeight = Active ? WidgetWeight.Emphasis : WidgetWeight.Body;
                 break;
         }

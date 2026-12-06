@@ -161,7 +161,7 @@ public sealed class NativeTimetableTimelineWidget : WidgetCardBase
             {
                 return (-1, "", 0, false, false);
             }
-            var now = DateTime.Now;
+            var now = PreviewSamples.TimetableNow;
             var t = now.Hour * 3600 + now.Minute * 60 + now.Second;
             var last = nodes.Count - 1;
             if (t < Pt((string)nodes[0]["start"]!))

@@ -1,4 +1,4 @@
-﻿﻿// Glimpseon
+﻿// Glimpseon
 // Copyright (C) 2026 HelloGaoo
 //
 // This program is free software: you can redistribute it and/or modify
@@ -193,7 +193,7 @@ public sealed class PowerCenterWidget : WidgetCardBase
             _label = new TextBlock
             {
                 Text = idle,
-                FontSize = 11,
+                FontSize = WidgetType.Micro,
                 FontWeight = WidgetWeight.Emphasis,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -252,8 +252,8 @@ public sealed class PowerCenterWidget : WidgetCardBase
                     ? _dark ? 0.13 : 0.09
                     : _dark ? 0.075 : 0.055);
                 BorderBrush = Brushes.Transparent;
-                _glyph.Foreground = _hover ? CardInk.Fg(_p) : CardInk.Muted(_p);
-                _label.Foreground = _hover ? CardInk.Fg(_p) : CardInk.Muted(_p);
+                _glyph.Foreground = CardInk.Fg(_p);
+                _label.Foreground = CardInk.Fg(_p);
             }
             Opacity = _pressed ? 0.75 : 1;
         }

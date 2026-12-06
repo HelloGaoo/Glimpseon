@@ -64,6 +64,8 @@ public abstract class ConfigField
         LabelText = labelText;
     }
 
+    public string KeyName => Key;
+
     public abstract Control Build();
     public abstract void Load(JsonObject config);
     public abstract void Save(JsonObject result);

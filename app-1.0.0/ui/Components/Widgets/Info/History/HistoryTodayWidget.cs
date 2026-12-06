@@ -121,16 +121,21 @@ public sealed class HistoryTodayWidget : WidgetCardBase
 
     private async Task RefreshAsync()
     {
-        JsonElement? data = null;
-        try
+        // 预览离线
+        JsonElement? data = PreviewSamples.Active
+            ? AppUtils.GetCachedContent("history_today", ignoreExpiry: true)
+            : null;
+        if (data is null && !PreviewSamples.Active)
         {
-            data = await HistoryService.FetchHistoryTodayAsync();
-        }
-        catch (Exception e)
-        {
-
-            Log.Warning($"[SW] 在线获取失败 走缓存: {e.Message}");
-            // 接口失败走缓存
+            try
+            {
+                data = await HistoryService.FetchHistoryTodayAsync();
+            }
+            catch (Exception e)
+            {
+                Log.Warning($"[SW] 在线获取失败 走缓存: {e.Message}");
+                // 缓存兜底
+            }
         }
         // 原版: 接口无数据用过期缓存
         if (data is null)

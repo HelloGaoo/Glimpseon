@@ -200,7 +200,10 @@ public static class PcInfoService
         var machine = Environment.MachineName;
         var user = Environment.UserName;
         var version = Environment.OSVersion.Version;
-        var os = $"Windows {version.Major}.{version.Minor} (Build {version.Build})";
+        // Build 判 Win11
+        var os = version.Build >= 22000
+            ? $"Windows 11 (Build {version.Build})"
+            : $"Windows {version.Major}.{version.Minor} (Build {version.Build})";
         var cpu = ReadCpuName();
         var ram = 0.0;
         try

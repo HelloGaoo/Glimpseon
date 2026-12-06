@@ -50,7 +50,7 @@ namespace Glimpseon.UI;
 
 /// <summary>
 /// 方形钟表 II(数字式 渐隐刻度)
-/// 200x200 视口: 60 刻度按秒龄渐隐(R=90/max(|dx|,|dy|) 42/48°-5) HH:mm 52px Light; 不自绘表盘底
+/// 200x200 视口: 60 刻度按秒龄渐隐(R=90/max(|dx|,|dy|) 42/48°-5) HH:mm 52px Light; 默认随卡片底色
 /// </summary>
 public sealed class NativeSquareClock2Widget : WidgetCardBase
 {
@@ -59,7 +59,7 @@ public sealed class NativeSquareClock2Widget : WidgetCardBase
 
     public NativeSquareClock2Widget(ComponentDefinition definition, JsonElement? config = null) : base(definition)
     {
-        _whiteFace = ReadBool(config, "white_face", true);
+        _whiteFace = ReadBool(config, "white_face", false);
         _face = new DigitalFaceControl(this);
         Card.Child = _face;
         Content = Card;

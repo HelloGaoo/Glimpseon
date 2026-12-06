@@ -144,7 +144,7 @@ public sealed class AiChatWidget : WidgetCardBase
             VerticalContentAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(15),
             Content = FAIcons.IconGlyph("E74D", 14),
-            Opacity = 0.6,
+            Opacity = 0.78,
         };
         ToolTip.SetTip(clearBtn, AppUtils.Tr("ai_chat.clear_tip"));
         clearBtn.Click += (_, _) =>
@@ -165,7 +165,7 @@ public sealed class AiChatWidget : WidgetCardBase
             VerticalContentAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(15),
             Content = FAIcons.IconGlyph("E109", 14),
-            Opacity = 0.6,
+            Opacity = 0.78,
         };
         ToolTip.SetTip(newChatBtn, AppUtils.Tr("ai_chat.new_chat_tip"));
         newChatBtn.Click += (_, _) => StartNewChat();
@@ -179,7 +179,7 @@ public sealed class AiChatWidget : WidgetCardBase
             Text = AppUtils.Tr("ai_chat.history_tip"),
             FontSize = WidgetType.Title,
             FontWeight = WidgetWeight.Title,
-            Opacity = 0.85,
+            Opacity = 0.95,
             VerticalAlignment = VerticalAlignment.Center,
         };
         var drawerClose = new Button
@@ -191,7 +191,7 @@ public sealed class AiChatWidget : WidgetCardBase
             VerticalContentAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(15),
             Content = FAIcons.IconGlyph("E711", 13),
-            Opacity = 0.6,
+            Opacity = 0.78,
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
         };
@@ -259,7 +259,7 @@ public sealed class AiChatWidget : WidgetCardBase
             VerticalContentAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(15),
             Content = FAIcons.IconGlyph("E81C", 14),
-            Opacity = 0.6,
+            Opacity = 0.78,
         };
         ToolTip.SetTip(historyBtn, AppUtils.Tr("ai_chat.history_tip"));
         historyBtn.Click += (_, _) => ShowDrawer();
@@ -347,7 +347,7 @@ public sealed class AiChatWidget : WidgetCardBase
         var footer = new TextBlock
         {
             FontSize = WidgetType.Micro,
-            Opacity = 0.55,
+            Opacity = CardInk.FaintOpacity,
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 0, 0, WidgetSpace.GapSm),
             TextWrapping = TextWrapping.Wrap,
@@ -377,6 +377,8 @@ public sealed class AiChatWidget : WidgetCardBase
             CreateSession();
             _history.Add(new ChatMsg("user", "帮我制定一份期末复习计划"));
             _history.Add(new ChatMsg("assistant", "可以按科目拆分 每天安排两科 先补薄弱科目 再用错题滚动复习"));
+            _history.Add(new ChatMsg("user", "物理的电磁感应怎么复习？"));
+            _history.Add(new ChatMsg("assistant", "先过一遍法拉第定律和楞次定律 再做二十道真题 把错题按模型归类 最后限时模考一次"));
             Rebuild();
         }
     }
@@ -566,7 +568,7 @@ public sealed class AiChatWidget : WidgetCardBase
             stack.Children.Add(MarkdownLook.Create(m.Text, compact: true));
             if (showActions)
             {
-                var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Opacity = 0.55 };
+                var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Opacity = 0.72 };
                 var copyBtn = MiniAction("E898", "ai_chat.copy_tip");
                 copyBtn.Click += (_, _) => _ = CopyTextAsync(m.Text);
                 actions.Children.Add(copyBtn);
@@ -578,7 +580,16 @@ public sealed class AiChatWidget : WidgetCardBase
                 }
                 stack.Children.Add(actions);
             }
-            return stack;
+            // 助手气泡
+            return new Border
+            {
+                Background = new SolidColorBrush(p.Text, 0.055),
+                CornerRadius = new CornerRadius(4, 12, 12, 12),
+                Padding = new Thickness(12, 8),
+                MaxWidth = 292,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Child = stack,
+            };
         }
         var border = new Border
         {
@@ -996,7 +1007,7 @@ public sealed class AiChatWidget : WidgetCardBase
             {
                 Text = AppUtils.Tr("ai_chat.empty_history"),
                 FontSize = WidgetType.Label,
-                Opacity = 0.6,
+                Opacity = CardInk.FaintOpacity,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 16),
             });
@@ -1013,7 +1024,7 @@ public sealed class AiChatWidget : WidgetCardBase
                 {
                     Text = group,
                     FontSize = WidgetType.Micro,
-                    Opacity = 0.5,
+                    Opacity = CardInk.FaintOpacity,
                     Margin = new Thickness(8, 12, 0, 4),
                 });
                 lastGroup = group;
@@ -1027,7 +1038,7 @@ public sealed class AiChatWidget : WidgetCardBase
                 VerticalAlignment = VerticalAlignment.Center,
             };
             var delBtn = MiniAction("E107", "ai_chat.delete_tip");
-            delBtn.Opacity = 0.4;
+            delBtn.Opacity = 0.62;
             delBtn.Click += async (_, _) =>
             {
                 if (!await ConfirmAsync(AppUtils.Tr("ai_chat.confirm_del_title"), AppUtils.Tr("ai_chat.confirm_del_content")))

@@ -77,7 +77,7 @@ public sealed class DeviceInfoWidget : WidgetCardBase
                 Text = "—",
                 FontSize = WidgetType.Label,
                 FontWeight = WidgetWeight.Emphasis,
-                LineHeight = 14,
+                LineHeight = WidgetType.LineHeight(WidgetType.Label),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
             };
@@ -176,9 +176,10 @@ public sealed class DeviceInfoWidget : WidgetCardBase
                 Grid.SetColumn(_values[i], 0);
                 Grid.SetColumnSpan(_values[i], 2);
                 _values[i].FontSize = WidgetType.Label;
-                _values[i].LineHeight = 14;
-                _values[i].TextWrapping = TextWrapping.Wrap;
-                _values[i].MaxLines = 2;
+                _values[i].LineHeight = WidgetType.LineHeight(WidgetType.Label);
+                // 单行省略 避免长系统名换行顶到下一格
+                _values[i].TextWrapping = TextWrapping.NoWrap;
+                _values[i].MaxLines = 1;
             }
         }
     }
@@ -187,11 +188,18 @@ public sealed class DeviceInfoWidget : WidgetCardBase
     {
         var pc = PcInfoService.Read();
         SetValue(0, string.IsNullOrWhiteSpace(pc.Machine) ? "—" : pc.Machine);
-        SetValue(1, string.IsNullOrWhiteSpace(pc.Os) ? "—" : pc.Os);
+        SetValue(1, string.IsNullOrWhiteSpace(pc.Os) ? "—" : TrimOs(pc.Os));
         SetValue(2, string.IsNullOrWhiteSpace(pc.User) ? "—" : pc.User);
         SetValue(3, string.IsNullOrWhiteSpace(pc.Cpu) ? "未知处理器" : pc.Cpu);
         SetValue(4, $"{pc.RamGb.ToString("0.#", CultureInfo.CurrentCulture)} GB · {pc.Cores} 核");
         UpdateUptime();
+    }
+
+    // 去掉 Build 括号 长系统名不挤占行高
+    private static string TrimOs(string os)
+    {
+        var i = os.IndexOf(" (", StringComparison.Ordinal);
+        return i > 0 ? os[..i] : os;
     }
 
     private void SetValue(int index, string text)
@@ -236,7 +244,7 @@ public sealed class DeviceInfoWidget : WidgetCardBase
         _title.Foreground = CardInk.Fg(p);
         foreach (var label in _labels)
         {
-            label.Foreground = CardInk.Faint(p);
+            label.Foreground = CardInk.Muted(p);
         }
         foreach (var value in _values)
         {

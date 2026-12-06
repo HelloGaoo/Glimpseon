@@ -123,6 +123,11 @@ public class DraggableContainer : ContentControl
     public double VisualWidth => Width * _dpi / 100.0;
     public double VisualHeight => Height * _dpi / 100.0;
 
+    /// <summary>编辑态子控件让位</summary>
+    public virtual void SetInteractionEnabled(bool enabled)
+    {
+    }
+
     // 组件卡片圆角(选中装饰/手柄跟随此值) 由 WidgetCardBase.ApplyCardStyle 写入
     public double CardRadius { get; set; } = 12;
 

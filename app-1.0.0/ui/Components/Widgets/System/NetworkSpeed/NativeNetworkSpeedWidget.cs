@@ -59,17 +59,17 @@ public sealed class NativeNetworkSpeedWidget : WidgetCardBase
 
     internal static Color T(string key, bool dark) => dark ? key switch
     {
-        "ink" => NativeTheme.Rgba(255, 255, 255, 0.95),
-        "sub" => NativeTheme.Rgba(255, 255, 255, 0.60),
-        "grid" => NativeTheme.Rgba(255, 255, 255, 0.08),
-        "gridv" => NativeTheme.Rgba(255, 255, 255, 0.12),
+        "ink" => Colors.White,
+        "sub" => NativeTheme.Rgba(255, 255, 255, 0.78),
+        "grid" => NativeTheme.Rgba(255, 255, 255, 0.10),
+        "gridv" => NativeTheme.Rgba(255, 255, 255, 0.14),
         _ => Colors.White,
     } : key switch
     {
-        "ink" => NativeTheme.Rgba(0, 0, 0, 0.89),
-        "sub" => NativeTheme.Rgba(0, 0, 0, 0.60),
-        "grid" => NativeTheme.Rgba(0, 0, 0, 0.07),
-        "gridv" => NativeTheme.Rgba(0, 0, 0, 0.10),
+        "ink" => Colors.Black,
+        "sub" => NativeTheme.Rgba(0, 0, 0, 0.78),
+        "grid" => NativeTheme.Rgba(0, 0, 0, 0.09),
+        "gridv" => NativeTheme.Rgba(0, 0, 0, 0.12),
         _ => Colors.Black,
     };
 
@@ -194,7 +194,7 @@ public sealed class NativeNetworkSpeedWidget : WidgetCardBase
         var p = WidgetSurfacePalette.Resolve(dark);
         var sub = new SolidColorBrush(p.Text, CardInk.MutedOpacity);
         var ink = new SolidColorBrush(p.Text);
-        _title.Foreground = sub;
+        _title.Foreground = ink;
         _title.FontSize = WidgetType.Title;
         _title.FontWeight = WidgetWeight.Title;
         _downLabel.Foreground = sub;

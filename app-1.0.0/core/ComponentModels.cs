@@ -292,12 +292,12 @@ public static class BuiltinComponentDefinitions
     {
         Def("clock_digital", "数字时钟", "Clock", "Clock", 2, 2, 2, 2, wPx: 400, hPx: 200, config: Cfg("""{"show_seconds":true,"show_lunar":true}""")),
         Def("clock_square_1", "方形钟表I", "Clock", "Clock", wPx: 200, hPx: 200),
-        Def("clock_square_2", "方形钟表II", "Clock", "Clock", wPx: 200, hPx: 200, config: Cfg("""{"white_face":true}""")),
-        Def("clock_calendar_month", "月历", "Clock", "Calendar", 2, 2, 2, 3, wPx: 300, hPx: 300),
+        Def("clock_square_2", "方形钟表II", "Clock", "Clock", wPx: 200, hPx: 200, config: Cfg("""{"white_face":false}""")),
+        Def("clock_calendar_month", "月历", "Clock", "Calendar", 2, 2, 2, 3, wPx: 300, hPx: 330),
         Def("clock_calendar_mini", "简约月历", "Clock", "Calendar", wPx: 200, hPx: 200),
         Def("clock_almanac", "黄历", "Clock", "Calendar", wPx: 400, hPx: 200),
         Def("countdown_event", "倒计时", "Clock", "Calendar", wPx: 200, hPx: 200, config: Cfg("""{"event_name":"","target_time":""}""")),
-        Def("countdown_days", "倒数日", "Clock", "Calendar", wPx: 200, hPx: 200, config: Cfg("""{"event_name":"","target_date":"","title_bg_color":"#F98E1B"}""")),
+        Def("countdown_days", "倒数日", "Clock", "Calendar", wPx: 200, hPx: 200, config: Cfg("""{"event_name":"","target_date":""}""")),
         Def("timer_countdown", "计时与倒计时", "Clock", "StopWatch", wPx: 400, hPx: 200),
         Def("weather_icon_temp", "天气", "Weather", "WeatherSunny", 2, 1, 2, 1, ResizeMode.Horizontal, wPx: 200, hPx: 200, config: Cfg("""{"show_icon":true}""")),
         Def("weather_hourly", "逐小时天气", "Weather", "WeatherSunny", 4, 2, 4, 2, ResizeMode.Horizontal, wPx: 400, hPx: 200),
@@ -318,11 +318,10 @@ public static class BuiltinComponentDefinitions
         Def("linkage_timetable_timeline", "课程时间轴", "School", "Education", wPx: 400, hPx: 200),
         Def("class_album_horizontal", "横向相册", "School", "Photo", 2, 1, 2, 1, wPx: 400, hPx: 200),
         Def("class_album_vertical", "纵向相册", "School", "Photo", 1, 2, 1, 2, wPx: 200, hPx: 400),
-        Def("homework_board", "作业板", "School", "Education", 2, 2, 3, 2, wPx: 432, hPx: 240),
+        Def("homework_board", "作业板", "School", "Education", 2, 2, 3, 3, wPx: 432, hPx: 358),
         Def("announcement_board", "公告栏", "School", "Education", 2, 2, 3, 3, wPx: 424, hPx: 400),
-        Def("media_player", "媒体播放器", "Media", "Music", 2, 1, 2, 1, ResizeMode.Horizontal, wPx: 400, hPx: 200, config: Cfg("""{"show_progress":true}""")),
-        Def("quick_launch_dock", "快捷启动", "Launcher", "App", 4, 1, 4, 1, ResizeMode.Horizontal, wPx: 400, hPx: 200, config: Cfg("""{"icon_size":64}""")),
-        Def("quick_launch_grid", "快捷启动II", "Launcher", "App", 4, 2, 4, 2, wPx: 400, hPx: 200, config: Cfg("""{"apps":[]}""")),
+        Def("media_player", "媒体播放器", "Media", "Music", 2, 1, 2, 2, ResizeMode.Horizontal, wPx: 400, hPx: 220, config: Cfg("""{"show_progress":true}""")),
+        Def("quick_launch_grid", "快捷启动", "Launcher", "App", 4, 2, 4, 2, wPx: 400, hPx: 200, config: Cfg("""{"apps":[]}""")),
         Def("Math_calculator", "计算器", "Tools", "Calculator", 2, 2, 2, 2, ResizeMode.Fixed, wPx: 280, hPx: 424),
         Def("sticky_note", "便签", "Tools", "Edit", 1, 1, 2, 2, wPx: 280, hPx: 280, config: Cfg("""{"color":"yellow"}""")),
         Def("ai_chat", "AI 问答", "Tools", "ChatBubblesQuestion", 2, 4, 3, 6, wPx: 352, hPx: 600),
@@ -348,6 +347,21 @@ public static class BuiltinComponentDefinitions
         Def("tools_text", "标语牌", "Tools", "Font", 2, 1, 2, 1, ResizeMode.Horizontal, wPx: 400, hPx: 100, config: Cfg($$"""{"text":"{{ComponentDefaults.Text}}","align":"center","size":{{ComponentDefaults.TextSize}}}""")),
         Def("info_exchange", "汇率牌价", "Info", "Globe", 2, 1, 2, 1, ResizeMode.Horizontal, wPx: 400, hPx: 200, config: Cfg($$"""{"currencies":"{{ComponentDefaults.Currencies}}"}""")),
         Def("info_picday", "每日一图", "Info", "Photo", 2, 1, 2, 1, ResizeMode.Horizontal, wPx: 400, hPx: 200),
+        // 时钟补充
+        Def("clock_yearprogress", "年度进度", "Clock", "Calendar", 2, 1, 2, 1, ResizeMode.Horizontal, wPx: 400, hPx: 100),
+        Def("clock_moonphase", "月相", "Clock", "Moon", 1, 1, 1, 1, ResizeMode.Fixed, wPx: 200, hPx: 200),
+        // 自习补充
+        Def("study_pomodoro", "番茄钟", "Study", "StopWatch", 2, 2, 2, 2, ResizeMode.Fixed,
+            wPx: 280, hPx: 280, config: Cfg("""{"focus_minutes":25,"break_minutes":5}""")),
+        // 工具补充
+        Def("tools_todo", "待办清单", "Tools", "List", 2, 2, 2, 3, wPx: 280, hPx: 320),
+        Def("tools_password", "随机密码", "Tools", "Lock", 2, 1, 2, 1, ResizeMode.Horizontal,
+            wPx: 400, hPx: 100, config: Cfg("""{"length":16,"symbols":true}""")),
+        // 教学补充
+        Def("school_random_picker", "随机点名", "School", "People", 2, 1, 2, 1, ResizeMode.Horizontal, wPx: 400, hPx: 200),
+        // 系统补充
+        Def("system_ping", "网络延迟", "System", "Wifi", 2, 1, 2, 1, ResizeMode.Horizontal,
+            wPx: 400, hPx: 200, config: Cfg("""{"host":"223.5.5.5"}""")),
     };
     private static JsonElement? Cfg(string json) => JsonSerializer.Deserialize<JsonElement>(json);
 }

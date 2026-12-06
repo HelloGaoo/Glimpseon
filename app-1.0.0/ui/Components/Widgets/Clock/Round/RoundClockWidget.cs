@@ -105,7 +105,7 @@ public sealed class RoundClockWidget : WidgetCardBase
             if (side >= 90)
             {
                 var typeface = new Typeface(WidgetFonts.Ui, FontStyle.Normal, WidgetWeight.Emphasis);
-                var numBrush = new SolidColorBrush(p.Text, CardInk.MutedOpacity);
+                var numBrush = new SolidColorBrush(p.Text);
                 var numSize = Math.Clamp(side * 0.082, 9, 26);
                 var labelR = radius * 0.70;
                 DrawNumeral(ctx, "12", new Point(center.X, center.Y - labelR), typeface, numSize, numBrush);

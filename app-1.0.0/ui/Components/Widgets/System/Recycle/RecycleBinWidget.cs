@@ -1,4 +1,4 @@
-﻿﻿// Glimpseon
+﻿// Glimpseon
 // Copyright (C) 2026 HelloGaoo
 //
 // This program is free software: you can redistribute it and/or modify
@@ -330,7 +330,7 @@ public sealed class RecycleBinWidget : WidgetCardBase
                 Background = new SolidColorBrush(_p.Text, _hover
                     ? _dark ? 0.12 : 0.09
                     : _dark ? 0.07 : 0.05);
-                _label.Foreground = _hover ? CardInk.Fg(_p) : CardInk.Muted(_p);
+                _label.Foreground = CardInk.Fg(_p);
             }
             Opacity = !_enabled ? 0.40 : _pressed ? 0.75 : 1;
         }

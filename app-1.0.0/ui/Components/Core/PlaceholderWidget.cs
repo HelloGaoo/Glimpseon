@@ -81,7 +81,7 @@ public sealed class PlaceholderWidget : DraggableContainer
         {
             Text = "M6",
             FontSize = WidgetType.Micro,
-            Opacity = 0.4,
+            Opacity = WidgetInk.FaintOpacity,
             HorizontalAlignment = HorizontalAlignment.Center,
         });
 

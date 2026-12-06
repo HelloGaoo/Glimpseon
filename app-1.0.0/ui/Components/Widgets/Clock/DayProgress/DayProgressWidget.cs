@@ -175,7 +175,7 @@ public sealed class DayProgressWidget : WidgetCardBase
         _foot.Foreground = CardInk.Muted(p);
         foreach (var tick in _ticks)
         {
-            tick.Foreground = CardInk.Faint(p);
+            tick.Foreground = CardInk.Muted(p);
         }
         _bar.Set(_value, CardAccent.Value, Alpha(p.Line, 0.5));
     }

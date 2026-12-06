@@ -66,6 +66,8 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
     private readonly ProgressBar _progBar = new();
     private readonly Border _addSubBtn = new();
     private readonly Border _clearDoneBtn = new();
+    private bool _clearDoneArmed;
+    private DispatcherTimer? _clearDoneTimer;
     private readonly TextBlock _clearDoneText = new();
     private readonly CardEmptyState _emptyView = new(
         FAIcons.Glyph(AppIcons.Book),
@@ -74,6 +76,7 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
     // Grid 栏: 科目少时按星号均分整列高度 免留白
     private readonly Grid _col0 = new();
     private readonly Grid _col1 = new();
+    private readonly Grid _colsGrid = new() { ColumnSpacing = 12 };
     private JsonArray _sections = new();
     private string? _dataFile;
     private readonly DispatcherTimer _saveTimer;
@@ -231,10 +234,16 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
         _progBar.Margin = new Thickness(2, 0, 2, 6);
 
         _addSubBtn.Child = new TextBlock { Text = "+ " + AppUtils.Tr("homework.add_subject"), FontSize = WidgetType.Label, FontWeight = WidgetWeight.Title };
-        _addSubBtn.Padding = new Thickness(WidgetSpace.Gap, 3);
+        _addSubBtn.Padding = new Thickness(10, 3);
         _addSubBtn.CornerRadius = new CornerRadius(WidgetSpace.RadiusInner);
         _addSubBtn.Cursor = new Cursor(StandardCursorType.Hand);
         _addSubBtn.VerticalAlignment = VerticalAlignment.Center;
+        _addSubBtn.PointerEntered += (_, _) =>
+        {
+            var a = NativeTheme.Accent();
+            _addSubBtn.Background = new SolidColorBrush(Color.FromArgb(45, a.R, a.G, a.B));
+        };
+        _addSubBtn.PointerExited += (_, _) => Render();
         _addSubBtn.PointerReleased += (_, _) =>
         {
             _sections.Add(new JsonObject { ["title"] = "", ["items"] = new JsonArray() });
@@ -245,12 +254,32 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
         _clearDoneText.Text = AppUtils.Tr("homework.clear_done");
         _clearDoneText.FontSize = WidgetType.Label;
         _clearDoneText.FontWeight = WidgetWeight.Title;
-        _clearDoneBtn.Padding = new Thickness(WidgetSpace.Gap, 3);
+        _clearDoneBtn.Padding = new Thickness(10, 3);
         _clearDoneBtn.CornerRadius = new CornerRadius(WidgetSpace.RadiusInner);
         _clearDoneBtn.Cursor = new Cursor(StandardCursorType.Hand);
         _clearDoneBtn.VerticalAlignment = VerticalAlignment.Center;
         _clearDoneBtn.PointerReleased += (_, _) =>
         {
+            if (!_clearDoneArmed)
+            {
+                // 二次确认 2.5s
+                _clearDoneArmed = true;
+                _clearDoneText.Text = AppUtils.Tr("homework.confirm_del");
+                _clearDoneBtn.Background = new SolidColorBrush(Color.FromArgb(230, 229, 72, 77));
+                _clearDoneText.Foreground = Brushes.White;
+                _clearDoneTimer?.Stop();
+                _clearDoneTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
+                _clearDoneTimer.Tick += (_, _) =>
+                {
+                    _clearDoneTimer.Stop();
+                    _clearDoneArmed = false;
+                    Render();
+                };
+                _clearDoneTimer.Start();
+                return;
+            }
+            _clearDoneArmed = false;
+            _clearDoneTimer?.Stop();
             var changed = false;
             foreach (var sec in _sections!)
             {
@@ -282,7 +311,7 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
         topGrid.ColumnSpacing = WidgetSpace.Gap;
         var progGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = WidgetSpace.Gap, VerticalAlignment = VerticalAlignment.Center };
         progGroup.Children.Add(_progText);
-        var historyBtn = CardTheme.TagButton(AppUtils.Tr("homework.history"), WidgetType.Label, IsDarkNow);
+        var historyBtn = CardTheme.TagButton(AppUtils.Tr("homework.history"), WidgetType.Label, () => IsDarkNow);
         historyBtn.PointerReleased += (_, _) => ComponentExpander.Show(this, AppUtils.Tr("homework.history"),
             DailyLogPanel.ForHomework(ComponentId));
         Grid.SetColumn(progGroup, 0);
@@ -295,17 +324,21 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
         topGrid.Children.Add(_clearDoneBtn);
         topGrid.Margin = new Thickness(0, WidgetSpace.GapXs, 0, WidgetSpace.Gap);
 
-        var colsGrid = new Grid { ColumnDefinitions = Avalonia.Controls.ColumnDefinitions.Parse("*,12,*") };
+        _colsGrid.ColumnDefinitions = Avalonia.Controls.ColumnDefinitions.Parse("*,*");
+        _colsGrid.RowSpacing = WidgetSpace.Gap;
         Grid.SetColumn(_col0, 0);
-        Grid.SetColumn(_col1, 2);
-        colsGrid.Children.Add(_col0);
-        colsGrid.Children.Add(_col1);
+        Grid.SetColumn(_col1, 1);
+        _colsGrid.Children.Add(_col0);
+        _colsGrid.Children.Add(_col1);
 
         var body = new Grid();
         var scroll = new ScrollViewer
         {
-            Content = colsGrid,
+            Content = _colsGrid,
+            // 隐藏滚动条
+            Padding = new Thickness(0, 0, 6, 0),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
         };
         body.Children.Add(scroll);
         body.Children.Add(_emptyView);
@@ -385,10 +418,15 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
         _progText.Text = "";
         _progBar.Foreground = new SolidColorBrush(accent);
         _progBar.Background = new SolidColorBrush(CardTheme.T("chip", dark));
-        _addSubBtn.Background = new SolidColorBrush(CardTheme.T("chip", dark));
-        ((TextBlock)_addSubBtn.Child!).Foreground = new SolidColorBrush(CardTheme.T("sub", dark));
-        _clearDoneBtn.Background = new SolidColorBrush(CardTheme.T("chip", dark));
-        _clearDoneText.Foreground = new SolidColorBrush(CardTheme.T("sub", dark));
+        // 主操作强调
+        _addSubBtn.Background = new SolidColorBrush(Color.FromArgb(28, accent.R, accent.G, accent.B));
+        ((TextBlock)_addSubBtn.Child!).Foreground = new SolidColorBrush(accent);
+        if (!_clearDoneArmed)
+        {
+            _clearDoneText.Text = AppUtils.Tr("homework.clear_done");
+            _clearDoneBtn.Background = new SolidColorBrush(CardTheme.T("chip", dark));
+            _clearDoneText.Foreground = new SolidColorBrush(CardTheme.T("sub", dark));
+        }
         _emptyView.Apply(WidgetSurfacePalette.Resolve(dark));
 
         var (total, done) = Progress();
@@ -401,10 +439,25 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
         _col1.Children.Clear();
         _col0.RowDefinitions.Clear();
         _col1.RowDefinitions.Clear();
+        _colsGrid.Children.Clear();
+        _colsGrid.RowDefinitions.Clear();
+        _colsGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+        _colsGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
 
         // 单科目横跨整卡 免右半留白
         var single = _sections.Count == 1;
-        Grid.SetColumnSpan(_col0, single ? 3 : 1);
+        Grid.SetColumnSpan(_col0, single ? 2 : 1);
+        Grid.SetColumn(_col0, 0);
+        Grid.SetRow(_col0, 0);
+        Grid.SetColumn(_col1, 1);
+        Grid.SetRow(_col1, 0);
+        _colsGrid.Children.Add(_col0);
+        _colsGrid.Children.Add(_col1);
+
+        // 末项跨行
+        var tailIndex = !single && _sections.Count > 1 && _sections.Count % 2 == 1
+            ? _sections.Count - 1
+            : -1;
 
         // 双栏平衡分配: 按估算高 落列
         var h0 = 0.0;
@@ -412,6 +465,10 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
         for (var si = 0; si < _sections.Count; si++)
         {
             if (_sections[si] is not JsonObject sec)
+            {
+                continue;
+            }
+            if (si == tailIndex)
             {
                 continue;
             }
@@ -429,21 +486,36 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
             target.Children.Add(BuildSection(si, sec));
         }
 
-        // 该栏只放一个科目 -> 撑满列高; 多个则按内容高 由 ScrollViewer 接管
-        FitColumn(_col0);
-        FitColumn(_col1);
+        if (tailIndex >= 0 && _sections[tailIndex] is JsonObject tailSec)
+        {
+            var tail = BuildSection(tailIndex, tailSec);
+            Grid.SetRow(tail, 1);
+            Grid.SetColumn(tail, 0);
+            Grid.SetColumnSpan(tail, 2);
+            _colsGrid.Children.Add(tail);
+        }
+
+        // 单科撑满
+        FitColumn(_col0, single);
+        FitColumn(_col1, single);
         InvalidateVisual();
     }
 
-    // 单科目列 星号均分; 多科目 定量高
-    private static void FitColumn(Grid col)
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _clearDoneTimer?.Stop();
+        _clearDoneArmed = false;
+    }
+
+    private static void FitColumn(Grid col, bool stretch)
     {
         col.RowDefinitions.Clear();
         if (col.Children.Count == 0)
         {
             return;
         }
-        var stretch = col.Children.Count == 1;
+        stretch = stretch && col.Children.Count == 1;
         for (var i = 0; i < col.Children.Count; i++)
         {
             col.RowDefinitions.Add(new RowDefinition(stretch ? new GridLength(1, GridUnitType.Star) : GridLength.Auto));
@@ -461,7 +533,7 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
         var titleText = new TextBlock
         {
             Text = (string?)sec["title"] ?? "",
-            FontSize = WidgetType.Body,
+            FontSize = WidgetType.Title,
             FontWeight = WidgetWeight.Title,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -680,12 +752,12 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
             Margin = new Thickness(0, 0, 0, 0),
         };
 
-        // 勾选圆 16x16 rx4.4
+        // 勾选圆
         var circle = new Border
         {
             Width = 16,
             Height = 16,
-            CornerRadius = new CornerRadius(4.4),
+            CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1.4),
             Cursor = new Cursor(StandardCursorType.Hand),
             Child = new TextBlock
@@ -718,7 +790,7 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
             Cursor = new Cursor(StandardCursorType.Hand),
         };
         textBlock.Foreground = done
-            ? new SolidColorBrush(CardTheme.T("sub", dark), 0.6)
+            ? new SolidColorBrush(CardTheme.T("sub", dark), WidgetInk.FaintOpacity)
             : new SolidColorBrush(CardTheme.T("ink", dark));
         if (done)
         {
@@ -759,13 +831,14 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
             input.LostFocus += (_, _) => finish(true);
         };
 
-        var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = WidgetSpace.GapXs, Opacity = 0 };
-        var editBtn = CardTheme.IconButton("✎", 18, false, () => IsDarkNow);
+        // 悬停占位
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = WidgetSpace.GapXs, IsVisible = false };
+        var editBtn = CardTheme.IconButton(AppIcons.Edit, 18, false, () => IsDarkNow, iconFont: true);
         editBtn.PointerReleased += (_, _) =>
         {
             textBlock.RaiseEvent(new RoutedEventArgs(Control.DoubleTappedEvent));
         };
-        var delBtn = CardTheme.IconButton("×", 18, false, () => IsDarkNow);
+        var delBtn = CardTheme.IconButton(AppIcons.Close, 18, true, () => IsDarkNow, iconFont: true);
         delBtn.PointerReleased += (_, _) =>
         {
             if (_sections[si] is JsonObject s && s["items"] is JsonArray arr)
@@ -794,12 +867,12 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
         rowBorder.PointerEntered += (_, _) =>
         {
             rowBorder.Background = new SolidColorBrush(CardTheme.T("hover", dark));
-            btns.Opacity = 1;
+            btns.IsVisible = true;
         };
         rowBorder.PointerExited += (_, _) =>
         {
             rowBorder.Background = null;
-            btns.Opacity = 0;
+            btns.IsVisible = false;
         };
         return rowBorder;
     }

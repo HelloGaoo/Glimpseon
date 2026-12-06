@@ -278,11 +278,11 @@ public sealed class SchoolInfoWidget : WidgetCardBase
         _classText.FontSize = Math.Clamp(S(_classSize), 20, 52);
         _classText.LetterSpacing = WidgetType.DisplaySpacing(_classText.FontSize);
         _schoolText.Foreground = muted;
-        _schoolText.FontSize = Math.Clamp(S(_schoolSize), 12, 22);
+        _schoolText.FontSize = Math.Clamp(S(_schoolSize), WidgetType.Micro, 22);
         _countText.Foreground = muted;
         _countText.FontSize = Math.Clamp(S(_countSize), WidgetType.Micro, WidgetType.Headline);
         _sloganText.Foreground = new SolidColorBrush(textColor);
-        _sloganText.FontSize = Math.Clamp(S(_sloganSize), 12, 20);
+        _sloganText.FontSize = Math.Clamp(S(_sloganSize), WidgetType.Micro, 20);
         _watermark.Foreground = faint;
 
         _badge.Background = CardAccent.Brush(0.16);

@@ -57,27 +57,27 @@ public sealed class NativeMiniCalendarWidget : WidgetCardBase
     // 主题对 逐值取自模板 ThemePairs
     private static Color T(string key, bool dark) => dark ? key switch
     {
-        "border" => NativeTheme.Rgba(255, 255, 255, 0.06),
-        "ink" => NativeTheme.Parse("#d8d8dc"),
-        "title" => NativeTheme.Parse("#ececee"),
-        "weekday" => NativeTheme.Parse("#8a8a90"),
-        "other" => NativeTheme.Parse("#55555a"),
-        "hover" => NativeTheme.Rgba(255, 255, 255, 0.08),
-        "btn" => NativeTheme.Parse("#a0a0a6"),
-        "btnhover" => NativeTheme.Rgba(255, 255, 255, 0.10),
+        "border" => NativeTheme.Rgba(255, 255, 255, 0.10),
+        "ink" => Colors.White,
+        "title" => Colors.White,
+        "weekday" => NativeTheme.Parse("#d8d8d8"),
+        "other" => NativeTheme.Parse("#7a7a7a"),
+        "hover" => NativeTheme.Rgba(255, 255, 255, 0.10),
+        "btn" => NativeTheme.Parse("#c8c8c8"),
+        "btnhover" => NativeTheme.Rgba(255, 255, 255, 0.14),
         // 今日/选中 走主题强调色 选中格用底色区分
         "today" => CardAccent.Value,
         "selected" => CardAccent.Value,
         _ => Colors.White,
     } : key switch
     {
-        "border" => NativeTheme.Parse("#eeeeee"),
-        "ink" => NativeTheme.Parse("#444444"),
-        "title" => NativeTheme.Parse("#333333"),
-        "weekday" => NativeTheme.Parse("#999999"),
-        "other" => NativeTheme.Parse("#cccccc"),
+        "border" => NativeTheme.Parse("#e0e0e0"),
+        "ink" => Colors.Black,
+        "title" => Colors.Black,
+        "weekday" => NativeTheme.Parse("#3a3a3a"),
+        "other" => NativeTheme.Parse("#9a9a9a"),
         "hover" => NativeTheme.Parse("#f2f2f2"),
-        "btn" => NativeTheme.Parse("#666666"),
+        "btn" => NativeTheme.Parse("#4d4d4d"),
         "btnhover" => NativeTheme.Parse("#f0f0f0"),
         "today" => CardAccent.Value,
         "selected" => CardAccent.Value,
@@ -113,7 +113,7 @@ public sealed class NativeMiniCalendarWidget : WidgetCardBase
                 FontSize = WidgetType.Micro,
                 FontWeight = WidgetWeight.Emphasis,
                 TextAlignment = TextAlignment.Center,
-                Height = 16,
+                Height = 20,
             };
             _weekdayTexts.Add(tb);
             weekdayRow.Children.Add(tb);

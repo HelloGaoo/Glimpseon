@@ -62,10 +62,17 @@ public sealed class ClassAlbumWidget : WidgetCardBase
     private int _index;
     private readonly DispatcherTimer _autoTimer;
     private readonly string _photosDir;
+    private readonly CardEmptyState _emptyView = new(
+        FAIcons.Glyph(AppIcons.Photo, 30),
+        AppUtils.Tr("component.class_album_empty"),
+        AppUtils.Tr("component.class_album_hint"));
 
     public ClassAlbumWidget(ComponentDefinition definition, bool vertical) : base(definition)
     {
-        Card.Child = _image;
+        var root = new Grid();
+        root.Children.Add(_image);
+        root.Children.Add(_emptyView);
+        Card.Child = root;
         Content = Card;
         ClipToBounds = true;
 
@@ -123,20 +130,41 @@ public sealed class ClassAlbumWidget : WidgetCardBase
 
     private void ShowCurrent()
     {
-        if (_photos.Count == 0 && PreviewSamples.Active
-            && (HomeView.CurrentWallpaper ?? HomeView.GlassBackdrop) is { } sample)
+        if (_photos.Count == 0 && PreviewSamples.Active)
         {
-            _image.Source = sample;
+            // 随包示例图
+            if (PreviewSamples.AlbumPhoto is { Length: > 0 } bytes)
+            {
+                using var ms = new MemoryStream(bytes);
+                _image.Source = new Bitmap(ms);
+                _emptyView.IsVisible = false;
+                return;
+            }
+            if ((HomeView.CurrentWallpaper ?? HomeView.GlassBackdrop) is { } sample)
+            {
+                _image.Source = sample;
+                _emptyView.IsVisible = false;
+                return;
+            }
+        }
+        if (_photos.Count == 0)
+        {
+            _image.Source = null;
+            _emptyView.IsVisible = true;
+            _emptyView.Apply(WidgetSurfacePalette.Resolve(CardIsDark));
             return;
         }
         try
         {
-            _image.Source = _photos.Count > 0 ? new Bitmap(_photos[_index]) : null;
+            _image.Source = new Bitmap(_photos[_index]);
+            _emptyView.IsVisible = false;
         }
         catch (Exception e)
         {
             Log.Debug($"[相册] 图片解码失败 留空: {e.Message}");
             _image.Source = null;
+            _emptyView.IsVisible = true;
+            _emptyView.Apply(WidgetSurfacePalette.Resolve(CardIsDark));
         }
     }
 
@@ -171,5 +199,6 @@ public sealed class ClassAlbumWidget : WidgetCardBase
         base.ApplyCardStyle();
         Card.CornerRadius = new CornerRadius(Math.Max(8, Config.ComponentCardRadius.Value));
         Card.ClipToBounds = true;
+        _emptyView.Apply(WidgetSurfacePalette.Resolve(CardIsDark));
     }
 }

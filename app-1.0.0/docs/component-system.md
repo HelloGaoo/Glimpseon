@@ -1,4 +1,4 @@
-# 组件系统
+﻿# 组件系统
 
 > [!NOTE]
 > 编写者：HelloGaoo 最后修改：2026/10/05
@@ -54,9 +54,17 @@ GridWidthPx/HeightPx = n*cellSize + (n-1)*gap
 | Clock    | 倒计时    | countdown\_event              |
 | Clock    | 倒数日    | countdown\_days               |
 | Clock    | 计时与倒计时 | timer\_countdown              |
+| Clock    | 翻页时钟   | clock\_flip                   |
+| Clock    | 圆盘时钟   | clock\_round                  |
+| Clock    | 多时区时钟  | clock\_zones                  |
+| Clock    | 今日进度   | clock\_dayprogress            |
+| Clock    | 年度进度   | clock\_yearprogress           |
+| Clock    | 月相     | clock\_moonphase              |
 | Weather  | 天气     | weather\_icon\_temp           |
 | Weather  | 逐小时天气  | weather\_hourly               |
 | Weather  | 逐日天气   | weather\_weekly               |
+| Weather  | 空气指数   | weather\_air                  |
+| Weather  | 日照时刻   | weather\_sun                  |
 | Info     | 一言     | poetry\_one\_line             |
 | Info     | 百度新闻   | news\_baidu                   |
 | Info     | 微博新闻   | news\_weibo                   |
@@ -66,6 +74,8 @@ GridWidthPx/HeightPx = n*cellSize + (n-1)*gap
 | Info     | 历史上的今天 | history\_today                |
 | Info     | 每日单词   | word\_daily                   |
 | Info     | 每日英语   | sentence\_daily               |
+| Info     | 汇率牌价   | info\_exchange                |
+| Info     | 每日一图   | info\_picday                  |
 | School   | 班级卡片   | school\_info\_class\_info     |
 | School   | 今日课表   | linkage\_timetable\_preview   |
 | School   | 当前课程   | linkage\_timetable\_nowlesson |
@@ -74,16 +84,30 @@ GridWidthPx/HeightPx = n*cellSize + (n-1)*gap
 | School   | 纵向相册   | class\_album\_vertical        |
 | School   | 作业板    | homework\_board               |
 | School   | 公告栏    | announcement\_board           |
+| School   | 随机点名   | school\_random\_picker        |
 | Media    | 媒体播放器  | media\_player                 |
-| Launcher | 快捷启动   | quick\_launch\_dock           |
-| Launcher | 快捷启动II | quick\_launch\_grid           |
+| Launcher | 快捷启动   | quick\_launch\_grid           |
 | Tools    | 计算器    | Math\_calculator              |
 | Tools    | 便签     | sticky\_note                  |
+| Tools    | AI 问答  | ai\_chat                      |
+| Tools    | 快捷搜索   | tools\_search                 |
+| Tools    | 标语牌    | tools\_text                   |
+| Tools    | 待办清单   | tools\_todo                   |
+| Tools    | 随机密码   | tools\_password               |
 | System   | 性能监测   | system\_performance           |
 | System   | 网速监控   | system\_netspeed              |
+| System   | 磁盘容量   | system\_disk                  |
+| System   | 电池状态   | system\_battery               |
+| System   | 联网状态   | system\_link                  |
+| System   | 设备信息   | system\_device                |
+| System   | 音量控制   | system\_volume                |
+| System   | 电源中心   | system\_power                 |
+| System   | 回收站    | system\_recycle               |
+| System   | 网络延迟   | system\_ping                  |
 | Study    | 分贝仪    | study\_meter                  |
+| Study    | 番茄钟    | study\_pomodoro               |
 
-- 带默认 config 的组件 > clock\_digital (show\_seconds/show\_lunar 默认 true) countdown\_event (target\_name/target\_date) countdown\_days (event\_name/target\_date/title\_bg\_color) weather\_icon\_temp (show\_icon) school\_info\_class\_info (school/class) linkage\_timetable\_nowlesson (show\_teacher/show\_next/show\_duration/show\_countdown/prepare\_minutes=3) media\_player (show\_progress) quick\_launch\_dock (icon\_size=64) quick\_launch\_grid (apps=\[]) sticky\_note (color=yellow)
+- 带默认 config 的组件 > clock\_digital (show\_seconds/show\_lunar 默认 true) clock\_square\_2 (white\_face) clock\_flip (show\_seconds) clock\_round (show\_seconds) clock\_zones (zones) clock\_dayprogress (show\_left) countdown\_event (target\_name/target\_date) countdown\_days (event\_name/target\_date/title\_bg\_color) weather\_icon\_temp (show\_icon) school\_info\_class\_info (school/class) linkage\_timetable\_nowlesson (show\_teacher/show\_next/show\_duration/show\_countdown/prepare\_minutes=3) media\_player (show\_progress) quick\_launch\_dock (icon\_size=64) quick\_launch\_grid (apps=\[]) sticky\_note (color=yellow) tools\_search (engine/placeholder) tools\_text (text/align/size) info\_exchange (currencies) study\_pomodoro (focus\_minutes=25/break\_minutes=5) tools\_password (length=16/symbols=true) system\_ping (host=223.5.5.5)
 - Def 快捷构造 > Def(id displayName category icon minW minH defW defH mode config wPx hPx)
 - 查找键 = `{type}_{style}` 如 clock\_digital\_1 > Registry.GetDefinition
 

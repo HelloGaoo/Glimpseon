@@ -19,6 +19,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
+using Fluid.Avalonia.Acrylic;
 using System.Text.Json;
 using Glimpseon.Core;
 using Glimpseon.Core.Services;
@@ -52,6 +53,7 @@ internal static class GlimpseonMain
 
     public static AppBuilder BuildAvaloniaApp(bool gpuEnabled = true) => AppBuilder.Configure<App>()
         .UsePlatformDetect()
+        .UseAcrylicPerformanceDefaults()
         // 字体先于窗口登记
         .ConfigureFonts(fontManager =>
         {
@@ -198,6 +200,31 @@ internal static class GlimpseonMain
         // 日更包
         DailyPack.Start();
         DailyLog.SeedToday();
+
+        // 预览导出调试
+        var previewDump = Environment.GetEnvironmentVariable("GLIMPSEON_DUMP_PREVIEWS");
+        if (string.IsNullOrWhiteSpace(previewDump)
+            && File.Exists(Path.Combine(AppContext.BaseDirectory, "DUMP_PREVIEWS")))
+        {
+            previewDump = Path.Combine(AppContext.BaseDirectory, "obj", "preview-new");
+        }
+        if (!string.IsNullOrWhiteSpace(previewDump))
+        {
+            try
+            {
+                Log.Info($"[PREVIEW] 导出 {previewDump}");
+                var only = Environment.GetEnvironmentVariable("GLIMPSEON_DUMP_ONLY");
+                var defs = string.IsNullOrWhiteSpace(only)
+                    ? BuiltinComponentDefinitions.All
+                    : BuiltinComponentDefinitions.All.Where(d => d.Id == only);
+                await ComponentPreviewRenderer.DumpAllAsync(previewDump, defs);
+                Log.Info("[PREVIEW] 导出完成");
+            }
+            catch (Exception e)
+            {
+                Log.Warning($"[PREVIEW] 导出失败: {e.Message}");
+            }
+        }
 
         // 主窗口
         splash.UpdateStatus(AppUtils.Tr("splash.creating_main_window"));

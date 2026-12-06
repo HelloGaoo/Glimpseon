@@ -415,13 +415,9 @@ public sealed class QuickLaunchGridWidget : WidgetCardBase
         var missing = !File.Exists(app.Path) && !Directory.Exists(app.Path);
         if (_editing)
         {
-            var removeLabel = new TextBlock
-            {
-                Text = "×",
-                FontSize = WidgetType.Body,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
+            var removeLabel = FAIcons.Glyph(AppIcons.Close, 10);
+            removeLabel.HorizontalAlignment = HorizontalAlignment.Center;
+            removeLabel.VerticalAlignment = VerticalAlignment.Center;
             var remove = new Border
             {
                 Width = 18,
@@ -572,12 +568,12 @@ public sealed class QuickLaunchGridWidget : WidgetCardBase
     private void UpdateEditChrome(WidgetSurfacePalette p)
     {
         _editLabel.Text = _editing ? AppIcons.Check : AppIcons.Edit;
-        _editLabel.FontSize = _editing ? 11 : 11.5;
+        _editLabel.FontSize = WidgetType.Micro;
         _editLabel.Foreground = _editing ? CardAccent.Brush() : CardInk.Muted(p);
         _editButton.Background = _editing
             ? CardAccent.Brush(0.14)
             : new SolidColorBrush(p.Text, 0.055);
-        _editButton.Opacity = _editing ? 1 : _hover ? 0.9 : 0.38;
+        _editButton.Opacity = _editing ? 1 : _hover ? 0.95 : WidgetInk.FaintOpacity;
         ToolTip.SetTip(_editButton, Tr(_editing ? "custom_action.done" : "quick_launch.edit"));
     }
 

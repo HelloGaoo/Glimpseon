@@ -93,6 +93,9 @@ public partial class HomeView : UserControl
 
         Config.BackgroundBlurRadius.ValueChanged += _ => ApplyBackgroundEffects();
         Config.WallpaperBrightness.ValueChanged += _ => ApplyBackgroundEffects();
+        Config.ComponentCardBlur.ValueChanged += _ => QueueGlassRebuild();
+        Config.GlassScrimMode.ValueChanged += _ => QueueGlassRebuild();
+        Config.GlassScrimStrength.ValueChanged += _ => QueueGlassRebuild();
         Config.GridShortSideCells.ValueChanged += _ => UpdateGridMetrics();
         Config.GridInsetPercent.ValueChanged += _ => UpdateGridMetrics();
 
@@ -127,8 +130,8 @@ public partial class HomeView : UserControl
             _originalBitmap = new Bitmap(path);
             CurrentWallpaper = _originalBitmap;
             _wallpaperPath = path;
-            ApplyBackgroundEffects();
             BuildGlassBackdrop(path);
+            ApplyBackgroundEffects();
             // 底图换实例 岛切片要换源
             ApplyIslandStyle();
             Log.Info($"[HOME] 壁纸已应用: {path}");
@@ -139,8 +142,22 @@ public partial class HomeView : UserControl
         }
     }
 
-    // 毛玻璃底图: 壁纸降采样后高斯模糊并压暗 供全部卡片取局部 一次生成零运行时开销
+    // 毛玻璃底图
     public static Bitmap? GlassBackdrop { get; private set; }
+
+    // 背板亮度变更
+    public static event Action? BackdropChanged;
+
+    private const int LumaCols = 64;
+    private const int LumaRows = 36;
+    private const byte GlassDimAlpha = 155;
+    private const double ScrimFactor = 0.6;
+    private static float[]? _luminance;
+    private static double _backdropDim;
+    private static double _sourceLuma = 0.5;
+
+    // 底图明暗
+    public static bool GlassBackdropDark { get; private set; } = true;
 
     public static Bitmap? CurrentWallpaper { get; private set; }
 
@@ -153,6 +170,7 @@ public partial class HomeView : UserControl
             {
                 return;
             }
+            BuildLuminanceGrid(src);
             const int targetW = 520;
             var scale = Math.Min(1f, targetW / (float)src.Width);
             var w = Math.Max(1, (int)(src.Width * scale));
@@ -161,21 +179,51 @@ public partial class HomeView : UserControl
             var canvas = surface.Canvas;
             canvas.Clear(SkiaSharp.SKColors.Black);
             canvas.Scale(scale);
+            // 模糊半径取毛玻璃强度
+            var sigma = Math.Max(0.5f, Config.ComponentCardBlur.Value * 1.3f);
             using var paint = new SkiaSharp.SKPaint
             {
-                // ImageFilter 的 sigma 走设备空间 会被 canvas.Scale 再乘一次 故按原尺寸给
-                ImageFilter = SkiaSharp.SKImageFilter.CreateBlur(26f, 26f),
+                // sigma 按原图尺寸
+                ImageFilter = SkiaSharp.SKImageFilter.CreateBlur(sigma, sigma),
             };
-            canvas.DrawBitmap(src, 0, 0, paint);
-            // 压暗: 白字压在模糊底上才有对比 155≈61%
-            using var dim = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(0, 0, 0, 155) };
+            var sampling = new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Linear, SkiaSharp.SKMipmapMode.None);
+            canvas.DrawBitmap(src, 0, 0, sampling, paint);
+            // 压暗
+            using var dim = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(0, 0, 0, GlassDimAlpha) };
             canvas.DrawRect(new SkiaSharp.SKRect(0, 0, src.Width, src.Height), dim);
+            // 叠加玻璃底色
+            var scrimMode = Math.Clamp(Config.GlassScrimMode.Value, 0, 3);
+            var scrimStrength = Math.Clamp(Config.GlassScrimStrength.Value, 0, 60) / 100.0 * ScrimFactor;
+            var hasScrim = scrimMode != 3 && scrimStrength > 0;
+            if (hasScrim)
+            {
+                // 自动取深色
+                var light = scrimMode == 1;
+                var alpha = (byte)Math.Round(scrimStrength * 255);
+                using var scrim = new SkiaSharp.SKPaint
+                {
+                    Color = light
+                        ? new SkiaSharp.SKColor(255, 255, 255, alpha)
+                        : new SkiaSharp.SKColor(0, 0, 0, alpha),
+                };
+                canvas.DrawRect(new SkiaSharp.SKRect(0, 0, src.Width, src.Height), scrim);
+            }
+            // 合成明暗
+            var glassLuma = _sourceLuma * (1 - GlassDimAlpha / 255.0);
+            if (hasScrim)
+            {
+                glassLuma = scrimMode == 1
+                    ? glassLuma + (1 - glassLuma) * scrimStrength
+                    : glassLuma * (1 - scrimStrength);
+            }
+            GlassBackdropDark = glassLuma < 0.5;
             canvas.Flush();
             using var img = surface.Snapshot();
             using var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90);
             using var ms = new MemoryStream(data.ToArray());
             var bmp = new Bitmap(ms);
-            GlassBackdrop?.Dispose();
+            // 延迟释放旧底图
+            RetireGlassBackdrop(GlassBackdrop);
             GlassBackdrop = bmp;
             Log.Debug($"[HOME] 毛玻璃底图 {w}x{h}");
         }
@@ -185,7 +233,99 @@ public partial class HomeView : UserControl
         }
     }
 
+    // 延迟释放
+    private static void RetireGlassBackdrop(Bitmap? old)
+    {
+        if (old is null)
+        {
+            return;
+        }
+        DispatcherTimer.RunOnce(() => old.Dispose(), TimeSpan.FromSeconds(1));
+    }
+
+    // 亮度网格
+    private static void BuildLuminanceGrid(SkiaSharp.SKBitmap src)
+    {
+        try
+        {
+            var grid = new float[LumaCols * LumaRows];
+            double sum = 0;
+            for (var gy = 0; gy < LumaRows; gy++)
+            {
+                var sy = Math.Min(src.Height - 1, (int)((gy + 0.5f) * src.Height / LumaRows));
+                for (var gx = 0; gx < LumaCols; gx++)
+                {
+                    var sx = Math.Min(src.Width - 1, (int)((gx + 0.5f) * src.Width / LumaCols));
+                    var c = src.GetPixel(sx, sy);
+                    var luma = (c.Red * 0.299f + c.Green * 0.587f + c.Blue * 0.114f) / 255f;
+                    grid[gy * LumaCols + gx] = luma;
+                    sum += luma;
+                }
+            }
+            _luminance = grid;
+            _sourceLuma = sum / grid.Length;
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[HOME] 亮度网格生成失败: {e.Message}");
+        }
+    }
+
+    // 区域平均亮度
+    public static double SampleBackdropLuminance(Rect relative)
+    {
+        var grid = _luminance;
+        if (grid is null)
+        {
+            return 0.5;
+        }
+        var x0 = Math.Clamp((int)Math.Floor(relative.X * LumaCols), 0, LumaCols - 1);
+        var y0 = Math.Clamp((int)Math.Floor(relative.Y * LumaRows), 0, LumaRows - 1);
+        var x1 = Math.Clamp((int)Math.Ceiling((relative.X + relative.Width) * LumaCols), x0 + 1, LumaCols);
+        var y1 = Math.Clamp((int)Math.Ceiling((relative.Y + relative.Height) * LumaRows), y0 + 1, LumaRows);
+        double sum = 0;
+        var count = 0;
+        for (var y = y0; y < y1; y++)
+        {
+            for (var x = x0; x < x1; x++)
+            {
+                sum += grid[y * LumaCols + x];
+                count++;
+            }
+        }
+        var avg = count > 0 ? sum / count : 0.5;
+        return Math.Clamp(avg * (1 - _backdropDim), 0, 1);
+    }
+
     private string? _wallpaperPath;
+    private bool _glassRebuildQueued;
+
+    // 防抖重建底图
+    private void QueueGlassRebuild()
+    {
+        if (_glassRebuildQueued)
+        {
+            return;
+        }
+        if (_wallpaperPath is not { } path || Config.ComponentCardBlur.Value <= 0)
+        {
+            ApplyIslandStyle();
+            BackdropChanged?.Invoke();
+            return;
+        }
+        _glassRebuildQueued = true;
+        DispatcherTimer.RunOnce(() =>
+        {
+            _glassRebuildQueued = false;
+            if (_wallpaperPath is not { } latest)
+            {
+                return;
+            }
+            BuildGlassBackdrop(latest);
+            ApplyIslandStyle();
+            BackdropChanged?.Invoke();
+        }, TimeSpan.FromMilliseconds(120));
+    }
 
     private void ApplyBackgroundEffects()
     {
@@ -193,6 +333,8 @@ public partial class HomeView : UserControl
         var blur = Config.BackgroundBlurRadius.Value;
         BackgroundImage.Effect = blur > 0 ? new BlurEffect { Radius = blur } : null;
         DimOverlay.Opacity = Math.Clamp(-Config.WallpaperBrightness.Value / 100.0, 0, 1);
+        _backdropDim = DimOverlay.Opacity;
+        BackdropChanged?.Invoke();
     }
 
     // 页面
@@ -509,13 +651,12 @@ public partial class HomeView : UserControl
         PageIndicator.SetCurrent(_currentPageIndex);
         PageIndicator.PageClicked += index => GoToPage(index, animate: true);
 
-        // 岛样式跟随组件不透明度/圆角/主题/毛玻璃
+        // 岛样式
         ApplyIslandStyle();
         Config.ComponentCardOpacity.ValueChanged += _ => ApplyIslandStyle();
         Config.ComponentCardRadius.ValueChanged += _ => ApplyIslandStyle();
-        Config.ComponentCardBlur.ValueChanged += _ => ApplyIslandStyle();
         ActualThemeVariantChanged += (_, _) => ApplyIslandStyle();
-        // 底岛居中 定宽随窗口变 切片要跟排布重对齐
+        // 重对齐岛切片
         BottomBar.LayoutUpdated += (_, _) => RefreshIslandGlass();
 
         InitProfileMenu();
@@ -539,14 +680,15 @@ public partial class HomeView : UserControl
     // 底部岛
     private void ApplyIslandStyle()
     {
-        var dark = ThemeSense.IsDark(this);
         var op = Math.Clamp(Config.ComponentCardOpacity.Value / 100.0, 0, 1);
         var glass = Config.ComponentCardBlur.Value > 0 && GlassBackdrop is not null;
+        var dark = glass ? GlassBackdropDark : ThemeSense.IsDark(this);
         if (glass)
         {
-            // 毛玻璃档 复用壁纸模糊底图切片 与卡片同一管线
+            // 复用壁纸切片
             _islandGlass ??= new ImageBrush { Stretch = Stretch.Fill };
             _islandGlass.Source = GlassBackdrop;
+            _islandGlass.Opacity = op;
             BottomBar.Background = _islandGlass;
             RefreshIslandGlass();
         }
@@ -556,7 +698,7 @@ public partial class HomeView : UserControl
                 ? new SolidColorBrush(Color.FromRgb(30, 30, 30), op)
                 : new SolidColorBrush(Colors.White, op);
         }
-        // 玻璃底偏暗 描边亮一档才看得出边界
+        // 玻璃描边提亮
         BottomBar.BorderBrush = new SolidColorBrush(glass ? Colors.White : dark ? Colors.White : Colors.Black,
             glass ? 0.24 : dark ? 0.10 : 0.06);
         BottomBar.BorderThickness = new Thickness(1);
@@ -1034,6 +1176,7 @@ public partial class HomeView : UserControl
             if (_editModeActive)
             {
                 instance.IsDraggable = true;
+                instance.SetInteractionEnabled(false);
                 instance.Selected += SelectComponent;
             }
             Log.Info($"[组件库] 双击添加 {compId}");
@@ -1083,6 +1226,8 @@ public partial class HomeView : UserControl
         foreach (var container in ComponentManager.GetAllContainers())
         {
             container.IsDraggable = enabled;
+            // 编辑态让位
+            container.SetInteractionEnabled(!enabled);
             container.Selected -= SelectComponent;
             if (enabled)
             {
@@ -1298,6 +1443,7 @@ public partial class HomeView : UserControl
             return;
         }
         container.IsDraggable = true;
+        container.SetInteractionEnabled(false);
         container.Selected -= SelectComponent;
         container.Selected += SelectComponent;
     }

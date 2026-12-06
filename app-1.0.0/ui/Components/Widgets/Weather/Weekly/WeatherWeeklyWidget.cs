@@ -53,9 +53,9 @@ public sealed class WeatherWeeklyWidget : WeatherWidgetBase
 {
     private readonly TextBlock _cityText = new();
     private readonly TextBlock _tempText = new();
-    private readonly Avalonia.Svg.Skia.Svg _currentIcon = MakeSvgIcon("2.svg", 60)!;
-    private readonly (TextBlock Day, Avalonia.Svg.Skia.Svg Icon, TextBlock Low, TextBlock High, TempRangeBar Bar)[] _rows =
-        new (TextBlock, Avalonia.Svg.Skia.Svg, TextBlock, TextBlock, TempRangeBar)[4];
+    private readonly Image _currentIcon = new() { Stretch = Stretch.Uniform };
+    private readonly (TextBlock Day, Image Icon, TextBlock Low, TextBlock High, TempRangeBar Bar)[] _rows =
+        new (TextBlock, Image, TextBlock, TextBlock, TempRangeBar)[4];
 
     // 星期名走 locale 不再硬编码
 
@@ -76,8 +76,7 @@ public sealed class WeatherWeeklyWidget : WeatherWidgetBase
         _tempText.LetterSpacing = WidgetType.DisplaySpacing(42);
         left.Children.Add(_cityText);
         left.Children.Add(_tempText);
-        _currentIcon.Width = 48;
-        _currentIcon.Height = 48;
+        SetIcon(_currentIcon, "2", 48);
         _currentIcon.VerticalAlignment = VerticalAlignment.Top;
         Grid.SetColumn(left, 0);
         Grid.SetColumn(_currentIcon, 1);
@@ -91,7 +90,8 @@ public sealed class WeatherWeeklyWidget : WeatherWidgetBase
         {
             var row = new Grid { ColumnDefinitions = Avalonia.Controls.ColumnDefinitions.Parse("Auto,Auto,*,Auto,6,Auto") };
             var day = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
-            var icon = MakeSvgIcon("2.svg", 18)!;
+            var icon = new Image { Stretch = Stretch.Uniform };
+            SetIcon(icon, "2", 18);
             icon.VerticalAlignment = VerticalAlignment.Center;
             icon.Margin = new Thickness(WidgetSpace.GapSm, 0, WidgetSpace.GapSm, 0);
             var bar = new TempRangeBar { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(WidgetSpace.GapXs, 0, WidgetSpace.GapSm, 0) };
@@ -137,7 +137,7 @@ public sealed class WeatherWeeklyWidget : WeatherWidgetBase
         var p = WidgetSurfacePalette.Resolve(CardIsDark);
         var ink = ConfiguredInk(Config.WeatherTextColor.Value) ?? p.Text;
         var muted = new SolidColorBrush(ink, CardInk.MutedOpacity);
-        _cityText.Foreground = muted;
+        _cityText.Foreground = new SolidColorBrush(ink);
         _tempText.Foreground = new SolidColorBrush(ink);
         for (var i = 0; i < _rows.Length; i++)
         {
@@ -199,8 +199,7 @@ public sealed class WeatherWeeklyWidget : WeatherWidgetBase
         var (temp, code) = ParseCurrent(cached);
         _cityText.Text = CityLabel();
         _tempText.Text = temp is "--" ? "--°" : $"{temp}°";
-        var curSvg = MakeSvgIcon(cached is { ValueKind: JsonValueKind.Object } ? WeatherMaps.GetIcon(code) : null, LeadIconPx);
-        _currentIcon.SvgSource = curSvg?.SvgSource;
+        SetIcon(_currentIcon, cached is { ValueKind: JsonValueKind.Object } ? WeatherMaps.GetIcon(code) : null, LeadIconPx);
 
         WeatherDaily? parsed = null;
         if (cached is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("forecastDaily", out var fd))
@@ -242,8 +241,7 @@ public sealed class WeatherWeeklyWidget : WeatherWidgetBase
             {
                 var d = now.AddDays(i);
                 row.Day.Text = i == 0 ? AppUtils.Tr("common.today") : AppUtils.Tr(AppUtils.WeekdayKey(d.DayOfWeek));
-                var svg = MakeSvgIcon(days[i].Icon, SlotIconPx);
-                row.Icon.SvgSource = svg?.SvgSource;
+                SetIcon(row.Icon, days[i].Icon, SlotIconPx);
                 row.Low.Text = $"{days[i].Low ?? "--"}°";
                 row.High.Text = $"{days[i].High ?? "--"}°";
                 row.Bar.IsVisible = has[i];
@@ -255,7 +253,8 @@ public sealed class WeatherWeeklyWidget : WeatherWidgetBase
             else
             {
                 row.Day.Text = "--";
-                row.Icon.SvgSource = null;
+                row.Icon.Source = null;
+                row.Icon.IsVisible = false;
                 row.Low.Text = "--";
                 row.High.Text = "--°";
                 row.Bar.IsVisible = false;

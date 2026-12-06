@@ -63,7 +63,6 @@ public static class StyleWidgetFactory
             "Math_calculator" => new CalculatorWidget(definition),
             "sticky_note" => new StickyNoteWidget(definition, config),
             "ai_chat" => new AiChatWidget(definition, config),
-            "quick_launch_dock" => new QuickLaunchDockWidget(definition),
             "quick_launch_grid" => new QuickLaunchGridWidget(definition),
             "timer_countdown" => new TimerCountdownWidget(definition),
             "system_performance" => new PerformanceMonitorWidget(definition),
@@ -88,9 +87,20 @@ public static class StyleWidgetFactory
             // 效率工具
             "tools_search" => new QuickSearchWidget(definition, config),
             "tools_text" => new TextLabelWidget(definition, config),
+            "tools_todo" => new TodoListWidget(definition),
+            "tools_password" => new PasswordGeneratorWidget(definition, config),
             // 内容与媒体
             "info_exchange" => new ExchangeRateWidget(definition, config),
             "info_picday" => new DailyPhotoWidget(definition),
+            // 时钟补充
+            "clock_yearprogress" => new YearProgressWidget(definition),
+            "clock_moonphase" => new MoonPhaseWidget(definition),
+            // 自习补充
+            "study_pomodoro" => new PomodoroWidget(definition, config),
+            // 教学补充
+            "school_random_picker" => new RandomPickerWidget(definition),
+            // 系统补充
+            "system_ping" => new NetworkPingWidget(definition, config),
             _ => null,
         };
         // 应用组件配置

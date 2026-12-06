@@ -63,20 +63,28 @@ public sealed class CountdownDaysWidget : WidgetCardBase
         AppUtils.Tr("days_matter.empty_hint"));
     private string _eventName = "";
     private string _targetDate = "";
-    private string _titleBg = "#F98E1B";
 
     private static readonly string[] WeekdayNames = { "星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六" };
+    private static readonly string[] WeekdayShort = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
 
     public CountdownDaysWidget(ComponentDefinition definition, JsonElement? config) : base(definition)
     {
         _headerText.TextAlignment = TextAlignment.Center;
         _headerText.VerticalAlignment = VerticalAlignment.Center;
+        _headerText.TextTrimming = TextTrimming.CharacterEllipsis;
+        _headerText.MaxLines = 1;
         _headerBorder.Child = _headerText;
         _numText.TextAlignment = TextAlignment.Center;
         _numText.VerticalAlignment = VerticalAlignment.Center;
         _numText.HorizontalAlignment = HorizontalAlignment.Stretch;
         _footerText.TextAlignment = TextAlignment.Center;
+        _footerText.TextWrapping = TextWrapping.NoWrap;
+        _footerText.TextTrimming = TextTrimming.CharacterEllipsis;
+        _footerText.MaxLines = 1;
         _footerText.VerticalAlignment = VerticalAlignment.Center;
+        // 超宽换行
+        _footerText.TextWrapping = TextWrapping.Wrap;
+        _footerText.MaxLines = 2;
         _footerBorder.Child = _footerText;
 
         // 平面三层: 事件名 / 大数字 / 日期 不再用色块
@@ -104,6 +112,8 @@ public sealed class CountdownDaysWidget : WidgetCardBase
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         timer.Tick += (_, _) => UpdateDays();
         timer.Start();
+        // 宽度重排
+        SizeChanged += (_, _) => UpdateDays();
         UpdateDays();
     }
 
@@ -115,8 +125,6 @@ public sealed class CountdownDaysWidget : WidgetCardBase
         }
         _eventName = obj.TryGetProperty("event_name", out var n) ? n.GetString() ?? "" : "";
         _targetDate = obj.TryGetProperty("target_date", out var t) ? t.GetString() ?? "" : "";
-        _titleBg = obj.TryGetProperty("title_bg_color", out var c) && !string.IsNullOrEmpty(c.GetString())
-            ? c.GetString()! : "#F98E1B";
     }
 
     private void UpdateDays()
@@ -133,12 +141,18 @@ public sealed class CountdownDaysWidget : WidgetCardBase
         var diff = (target.Date - today).Days;
         var days = Math.Abs(diff);
         var dateStr = target.ToString("yyyy-MM-dd");
-        var weekStr = WeekdayNames[(int)target.DayOfWeek];
-        var footer = diff > 0
-            ? $"{AppUtils.Tr("days_matter.target_date")}: {dateStr} {weekStr}"
-            : diff == 0
+        // 窄卡短星期
+        var narrow = Width > 0 && Width < 260;
+        var weekStr = narrow ? WeekdayShort[(int)target.DayOfWeek] : WeekdayNames[(int)target.DayOfWeek];
+        // 窄卡省前缀
+        var footer = narrow
+            ? $"{dateStr}  {weekStr}"
+            : diff > 0
                 ? $"{AppUtils.Tr("days_matter.target_date")}: {dateStr} {weekStr}"
-                : $"{AppUtils.Tr("days_matter.start_date")}: {dateStr} {weekStr}";
+                : diff == 0
+                    ? $"{AppUtils.Tr("days_matter.target_date")}: {dateStr} {weekStr}"
+                    : $"{AppUtils.Tr("days_matter.start_date")}: {dateStr} {weekStr}";
+
         var status = diff > 0 ? AppUtils.Tr("days_matter.still")
             : diff == 0 ? AppUtils.Tr("days_matter.today")
             : AppUtils.Tr("days_matter.past");
@@ -174,11 +188,11 @@ public sealed class CountdownDaysWidget : WidgetCardBase
         _numText.Foreground = diff == 0 ? CardAccent.Brush() : CardInk.Fg(p);
     }
 
+
     protected override void ApplyCardStyle()
     {
         base.ApplyCardStyle();
         var p = WidgetSurfacePalette.Resolve(CardIsDark);
-        // 平面化: 标题条/日期条透明 字色走令牌
         _headerBorder.Background = Brushes.Transparent;
         _headerBorder.CornerRadius = new CornerRadius(0);
         _footerBorder.Background = Brushes.Transparent;

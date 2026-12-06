@@ -66,6 +66,8 @@ public sealed class SliderField : ConfigField
         _suffix = suffix;
     }
 
+    public double CurrentValue => _w?.Value ?? _default;
+
     public override Control Build()
     {
         var top = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,Auto") };

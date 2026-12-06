@@ -113,13 +113,13 @@ public sealed class NativeSquareClock1Widget : WidgetCardBase
             }
             return rel switch
             {
-                6 or 84 => (158.1, 178.1, 1.5),
-                12 or 78 => (161.4, 181.4, 1.5),
-                18 or 72 => (167.1, 187.1, 1.5),
-                24 or 66 => (175.6, 195.6, 1.5),
-                36 or 54 => (203.5, 223.5, 1.5),
-                42 or 48 => (219.1, 239.1, 1.5),
-                _ => (158.1, 178.1, 1.5),
+                6 or 84 => (158.1, 178.1, 2),
+                12 or 78 => (161.4, 181.4, 2),
+                18 or 72 => (167.1, 187.1, 2),
+                24 or 66 => (175.6, 195.6, 2),
+                36 or 54 => (203.5, 223.5, 2),
+                42 or 48 => (219.1, 239.1, 2),
+                _ => (158.1, 178.1, 2),
             };
         }
 
@@ -211,9 +211,9 @@ public sealed class NativeSquareClock1Widget : WidgetCardBase
         // 静态部分
         private void RenderDial(DrawingContext ctx, bool dark)
         {
-            var tickMajor = NativeTheme.Parse(dark ? "#ffffff" : "#1d1d1f");
-            var tickMinor = NativeTheme.Parse(dark ? "#888888" : "#777777");
-            var ink = NativeTheme.Parse(dark ? "#ffffff" : "#1d1d1f");
+            var tickMajor = NativeTheme.Parse(dark ? "#ffffff" : "#000000");
+            var tickMinor = NativeTheme.Parse(dark ? "#b8b8b8" : "#5a5a5a");
+            var ink = NativeTheme.Parse(dark ? "#ffffff" : "#000000");
 
             // 不自绘整块表盘底色 交给 WidgetCardBase 的卡片表面(毛玻璃/纯色/透明度)
             // 刻度
@@ -270,7 +270,7 @@ public sealed class NativeSquareClock1Widget : WidgetCardBase
         private static readonly IBrush ShadowDarkBrush = new SolidColorBrush(Colors.Black, 0.28);
         private static readonly IBrush ShadowLightBrush = new SolidColorBrush(Colors.Black, 0.12);
         private static readonly IBrush InkDarkBrush = NativeTheme.Brush(NativeTheme.Parse("#ffffff"));
-        private static readonly IBrush InkLightBrush = NativeTheme.Brush(NativeTheme.Parse("#1d1d1f"));
+        private static readonly IBrush InkLightBrush = NativeTheme.Brush(NativeTheme.Parse("#000000"));
         private static readonly Pen SecondPen = new(NativeTheme.Brush(NativeTheme.Parse("#C9A66B")), 2, null,
             PenLineCap.Round, PenLineJoin.Round);
         private static readonly Pen SecondHubPen = new(NativeTheme.Brush(NativeTheme.Parse("#C9A66B")), 2.6, null,

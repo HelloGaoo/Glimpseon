@@ -51,7 +51,7 @@ namespace Glimpseon.UI;
 /// <summary>极简天气</summary>
 public sealed class WeatherCurrentWidget : WeatherWidgetBase
 {
-    private readonly Avalonia.Svg.Skia.Svg _icon = MakeSvgIcon("2.svg", 64)!;
+    private readonly Image _icon = new() { Stretch = Stretch.Uniform };
     private readonly bool _showIcon = true;
     private readonly TextBlock _cityText = new();
     private readonly TextBlock _conditionText = new();
@@ -108,6 +108,7 @@ public sealed class WeatherCurrentWidget : WeatherWidgetBase
         Grid.SetColumn(_icon, 1);
         _hero.Children.Add(tempStack);
         _hero.Children.Add(_icon);
+        SetIcon(_icon, "2", 64);
         _icon.IsVisible = _showIcon;
 
         // 底行: 最高/最低 + 体感/湿度
@@ -150,13 +151,13 @@ public sealed class WeatherCurrentWidget : WeatherWidgetBase
         }
 
         // 主区吃掉剩余高度 温度与图标按主区归一
-        var heroH = Math.Clamp(h * 0.56, 44, 112);
+        var heroH = Math.Clamp(h * 0.50, 40, 100);
         _hero.Height = heroH;
         LeadIconPx = Math.Clamp(Math.Min(heroH * 0.78, w * 0.34), 20, 80);
         _icon.Width = LeadIconPx;
         _icon.Height = LeadIconPx;
-        // WeatherSize 作比例系数 默认 24=1.0
-        var temp = Math.Min(heroH * 0.76 * Config.WeatherSize.Value / 24.0, w * 0.52);
+        // 温度与下方天气现象共占主区 0.60 避免顶到底行
+        var temp = Math.Min(heroH * 0.60 * Config.WeatherSize.Value / 24.0, w * 0.52);
         _tempText.FontSize = Math.Clamp(Math.Round(temp, 1), 22, 96);
         _tempText.LetterSpacing = WidgetType.DisplaySpacing(_tempText.FontSize);
         _cityText.FontSize = WidgetType.Label;
@@ -172,11 +173,11 @@ public sealed class WeatherCurrentWidget : WeatherWidgetBase
         var ink = ConfiguredInk(Config.WeatherTextColor.Value) ?? p.Text;
         var muted = new SolidColorBrush(ink, CardInk.MutedOpacity);
         var faint = new SolidColorBrush(ink, CardInk.FaintOpacity);
-        _cityText.Foreground = muted;
-        _conditionText.Foreground = muted;
+        _cityText.Foreground = new SolidColorBrush(ink);
+        _conditionText.Foreground = new SolidColorBrush(ink);
         _tempText.Foreground = new SolidColorBrush(ink);
         _rangeText.Foreground = muted;
-        _detailText.Foreground = faint;
+        _detailText.Foreground = muted;
         // 字号只在 Relayout 定 避免双头赋值互踩
         Relayout();
     }
@@ -210,11 +211,8 @@ public sealed class WeatherCurrentWidget : WeatherWidgetBase
         _detailText.Text = string.Join(" · ", details);
         _detailText.IsVisible = _detailText.Text.Length > 0;
 
-        var icon = hasData ? WeatherMaps.GetIcon(code) : null;
-        var svg = MakeSvgIcon(icon, LeadIconPx);
-        _icon.SvgSource = svg?.SvgSource;
-        _icon.Width = svg?.Width ?? 0;
-        _icon.Height = svg?.Height ?? 0;
+        SetIcon(_icon, hasData ? WeatherMaps.GetIcon(code) : null, LeadIconPx);
+        _icon.IsVisible = _showIcon && _icon.Source is not null;
     }
 
     private static (string High, string Low) ReadDailyRange(JsonElement? cached)

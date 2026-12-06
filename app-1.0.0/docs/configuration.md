@@ -165,6 +165,12 @@
 | Grid/InsetPercent | int | 5 | 0-30 |
 | Grid/ComponentCardOpacity | int | 55 | 0-100 |
 | Grid/ComponentCardRadius | int | 16 | 0-29 |
+| Grid/ComponentCardShadow | int | 1 | 0-2 0=关 1=柔和 2=硬 |
+| Grid/ComponentCardBlur | int | 0 | 0-40 毛玻璃强度 |
+| Grid/ComponentCardBorder | int | 1 | 0-4 0=无 1=细 2=强 3=发光 4=双框 |
+| Grid/ComponentCardMaterial | int | 0 | 0-2 0=经典 1=玻璃 2=亚克力 |
+| Grid/GlassScrimMode | int | 0 | 0-3 0=自动 1=浅色 2=深色 3=关闭 |
+| Grid/GlassScrimStrength | int | 24 | 0-60 底色强度 |
 | Download/Source | string | hk | original/hk/cloudflare/edgeone/geekertao |
 | Download/ItemsPerPage | int | 8 | 4-40 |
 | Notification/SyncToBoard | bool | false | 公告同步到看板 |

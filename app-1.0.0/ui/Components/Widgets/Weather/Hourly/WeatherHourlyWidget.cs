@@ -53,10 +53,10 @@ public sealed class WeatherHourlyWidget : WeatherWidgetBase
 {
     private readonly TextBlock _cityText = new();
     private readonly TextBlock _tempText = new();
-    private readonly Avalonia.Svg.Skia.Svg _currentIcon = MakeSvgIcon("2.svg", 60)!;
+    private readonly Image _currentIcon = new() { Stretch = Stretch.Uniform };
     private readonly TempCurve _curve = new();
     private readonly Grid _top = new();
-    private readonly (TextBlock Time, Avalonia.Svg.Skia.Svg Icon)[] _slots = new (TextBlock, Avalonia.Svg.Skia.Svg)[6];
+    private readonly (TextBlock Time, Image Icon)[] _slots = new (TextBlock, Image)[6];
 
     public WeatherHourlyWidget(ComponentDefinition definition) : base(definition)
     {
@@ -75,8 +75,7 @@ public sealed class WeatherHourlyWidget : WeatherWidgetBase
         _tempText.FontWeight = WidgetWeight.Display;
         left.Children.Add(_cityText);
         left.Children.Add(_tempText);
-        _currentIcon.Width = 60;
-        _currentIcon.Height = 60;
+        SetIcon(_currentIcon, "2", 60);
         _currentIcon.VerticalAlignment = VerticalAlignment.Top;
         Grid.SetColumn(left, 0);
         Grid.SetColumn(_currentIcon, 1);
@@ -93,7 +92,8 @@ public sealed class WeatherHourlyWidget : WeatherWidgetBase
         {
             var col = new StackPanel { Spacing = WidgetSpace.GapXs, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             var time = new TextBlock { FontSize = WidgetType.Label, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-            var icon = MakeSvgIcon("2.svg", 28)!;
+            var icon = new Image { Stretch = Stretch.Uniform };
+            SetIcon(icon, "2", 28);
             col.Children.Add(time);
             col.Children.Add(icon);
             _slots[i] = (time, icon);
@@ -121,7 +121,7 @@ public sealed class WeatherHourlyWidget : WeatherWidgetBase
         var p = WidgetSurfacePalette.Resolve(CardIsDark);
         var ink = ConfiguredInk(Config.WeatherTextColor.Value) ?? p.Text;
         var muted = new SolidColorBrush(ink, CardInk.MutedOpacity);
-        _cityText.Foreground = muted;
+        _cityText.Foreground = new SolidColorBrush(ink);
         _tempText.Foreground = new SolidColorBrush(ink);
         foreach (var (time, _) in _slots)
         {
@@ -164,8 +164,7 @@ public sealed class WeatherHourlyWidget : WeatherWidgetBase
         var (temp, code) = ParseCurrent(cached);
         _cityText.Text = CityLabel();
         _tempText.Text = temp is "--" ? "--°" : $"{temp}°";
-        var curSvg = MakeSvgIcon(cached is { ValueKind: JsonValueKind.Object } ? WeatherMaps.GetIcon(code) : null, LeadIconPx);
-        _currentIcon.SvgSource = curSvg?.SvgSource;
+        SetIcon(_currentIcon, cached is { ValueKind: JsonValueKind.Object } ? WeatherMaps.GetIcon(code) : null, LeadIconPx);
 
         // 原版: parse_hourly(forecastHourly) 6 槽 小时=(pubTime.hour+i)%24
         WeatherHourly? parsed = null;
@@ -186,8 +185,7 @@ public sealed class WeatherHourlyWidget : WeatherWidgetBase
             {
                 var h = hours[i];
                 _slots[i].Time.Text = $"{(startHour + i) % 24:00}:00";
-                var svg = MakeSvgIcon(h.Icon, SlotIconPx);
-                _slots[i].Icon.SvgSource = svg?.SvgSource;
+                SetIcon(_slots[i].Icon, h.Icon, SlotIconPx);
                 if (double.TryParse(h.Temp?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var tv))
                 {
                     temps[i] = tv;
@@ -196,7 +194,8 @@ public sealed class WeatherHourlyWidget : WeatherWidgetBase
             else
             {
                 _slots[i].Time.Text = "--:00";
-                _slots[i].Icon.SvgSource = null;
+                _slots[i].Icon.Source = null;
+                _slots[i].Icon.IsVisible = false;
             }
         }
         _curve.SetPoints(temps);

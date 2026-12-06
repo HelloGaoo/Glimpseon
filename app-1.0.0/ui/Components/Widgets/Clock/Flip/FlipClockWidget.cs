@@ -225,7 +225,8 @@ public sealed class FlipClockWidget : WidgetCardBase
         var footH = showChrome
             ? _date.FontSize * WidgetType.TightLineHeight + gap
             : 0;
-        var availH = Math.Max(24, h - headH - footH);
+        // 预留行高误差 避免底部日期被裁
+        var availH = Math.Max(24, h - headH - footH - 6);
 
         var colonW = Math.Clamp(availH * 0.16, 6, 30);
         var estCardW = Math.Max(8, (w - gap * 4 - colonW) / 4);

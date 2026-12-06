@@ -830,21 +830,21 @@
       "glass_desc": "Blurred wallpaper behind glass",
       "instrument": "Deep space",
       "instrument_desc": "Translucent graphite card lifted by shadow",
-      "paper": "Exercise book",
-      "paper_desc": "Warm paper card with ink text",
-      "type": "Type only",
-      "type_desc": "No card  text on wallpaper",
-      "wire": "Wireframe",
-      "wire_desc": "Outline only",
-      "sticker": "Sticker",
-      "sticker_desc": "White sticker with hard edges"
+      "liquid_glass": "Glass",
+      "liquid_glass_desc": "Refraction, dispersion and rim light",
+      "acrylic": "Acrylic",
+      "acrylic_desc": "Live blur with soft highlights"
     },
     "global_tweak": "Global tuning",
     "global_tweak_desc": "Change once, every widget follows",
-    "card_bg_color": "Card background",
-    "card_bg_color_desc": "Empty follows theme",
-    "card_text_color": "Text color",
-    "card_text_color_desc": "Empty follows theme",
+    "glass_scrim": "Glass base tint",
+    "glass_scrim_desc": "Add a light or dark base under glass to improve legibility",
+    "glass_scrim_auto": "Auto",
+    "glass_scrim_light": "Light",
+    "glass_scrim_dark": "Dark",
+    "glass_scrim_off": "Off",
+    "glass_scrim_strength": "Tint strength",
+    "glass_scrim_strength_desc": "Higher values improve contrast but reduce transparency",
     "card_shadow": "Card shadow",
     "card_shadow_desc": "Soft shadow",
     "shadow_soft": "Soft",
@@ -1066,6 +1066,8 @@
     "linkage": "Timetable",
     "math": "Calculator",
     "class_album": "Class Album",
+    "class_album_empty": "No photos",
+    "class_album_hint": "Drag photos onto the card",
     "sticky_note": "Sticky Note",
     "homework": "Homework",
     "timer": "Timer",
@@ -1141,7 +1143,6 @@
     "config_target_time": "Target Time",
     "config_target_time_placeholder": "YYYY-MM-DD HH:MM",
     "config_event_name": "Event Name",
-    "config_title_bg": "Title Background Color",
     "config_note_color": "Note color",
     "note_yellow": "Yellow",
     "note_green": "Green",
@@ -1180,7 +1181,17 @@
     "align_right": "Right",
     "config_size": "Font Size",
     "group_currency": "Currencies",
-    "config_currencies": "Target Currencies (comma-separated)"
+    "config_currencies": "Target Currencies (comma-separated)",
+    "group_timer": "Duration",
+    "config_focus_minutes": "Focus length",
+    "config_break_minutes": "Break length",
+    "config_length": "Password length",
+    "config_symbols": "Include symbols",
+    "group_password": "Generation",
+    "group_network": "Network",
+    "config_host": "Target host",
+    "config_host_hint": "IP or domain",
+    "unit_min": " min"
   },
   "countdown": {
     "no_events": "No countdowns",
@@ -2086,5 +2097,66 @@
     "city_singapore": "Singapore",
     "city_seoul": "Seoul",
     "city_dubai": "Dubai"
+  },
+  "year_progress": {
+    "title": "Year progress",
+    "elapsed": "{done} / {total} days"
+  },
+  "moon_phase": {
+    "title": "Moon phase",
+    "new_moon": "New moon",
+    "waxing_crescent": "Waxing crescent",
+    "first_quarter": "First quarter",
+    "waxing_gibbous": "Waxing gibbous",
+    "full_moon": "Full moon",
+    "waning_gibbous": "Waning gibbous",
+    "last_quarter": "Last quarter",
+    "waning_crescent": "Waning crescent",
+    "illumination": "{percent}% lit"
+  },
+  "pomodoro": {
+    "title": "Pomodoro",
+    "focus": "Focus",
+    "break": "Short break",
+    "long_break": "Long break",
+    "start": "Start",
+    "pause": "Pause",
+    "resume": "Resume",
+    "reset": "Reset",
+    "round": "Round {n}"
+  },
+  "todo": {
+    "title": "To-do",
+    "placeholder": "Add a task, press Enter",
+    "empty": "No tasks yet",
+    "empty_hint": "Type above to add one",
+    "count": "{done} / {total}"
+  },
+  "password_gen": {
+    "title": "Password",
+    "with_symbols": "Letters, digits, symbols",
+    "no_symbols": "Letters and digits",
+    "copy": "Copy",
+    "refresh": "Regenerate",
+    "copied": "Copied"
+  },
+  "random_picker": {
+    "title": "Random pick",
+    "total": "{count} students",
+    "start": "Pick a name",
+    "rolling": "Picking...",
+    "picked": "Selected",
+    "empty": "No roster",
+    "empty_hint": "Add students in the timetable roster",
+    "ready": "Ready"
+  },
+  "ping": {
+    "title": "Network latency",
+    "avg": "Avg {value} ms",
+    "loss": "Loss {percent}%",
+    "good": "Good",
+    "fair": "Fair",
+    "poor": "Poor",
+    "timeout": "Timeout"
   }
 }

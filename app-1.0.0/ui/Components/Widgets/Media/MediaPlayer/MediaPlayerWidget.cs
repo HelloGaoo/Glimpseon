@@ -52,6 +52,9 @@ public sealed class MediaPlayerWidget : WidgetCardBase
 {
     private sealed record MediaDetail(Lyrics? Lyrics, byte[]? Cover, long Duration);
 
+    // 日文字体
+    private static readonly FontFamily JpFont = new("Microsoft YaHei UI");
+
     private readonly Border _coverHost = new();
     private readonly StackPanel _appPanel = new()
     {
@@ -71,13 +74,23 @@ public sealed class MediaPlayerWidget : WidgetCardBase
     private readonly TextBlock _artistText = new();
     private readonly TextBlock _lyricsText = new();
     private readonly TextBlock _timeText = new();
+    // 同基线
+    private readonly TextBlock _volumeText = new()
+    {
+        FontSize = 13,
+        FontWeight = WidgetWeight.Emphasis,
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
     private readonly MediaProgressBar _wave = new();
     private readonly StackPanel _centerBlock = new()
     {
         Orientation = Orientation.Vertical,
         Spacing = WidgetSpace.GapXs,
-        VerticalAlignment = VerticalAlignment.Center,
+        // 歌词贴歌手
+        VerticalAlignment = VerticalAlignment.Top,
     };
+    private readonly Grid _right;
     private readonly Grid _bottomRow;
     private readonly MediaTransportButton _btnPrev;
     private readonly MediaTransportButton _btnPlay;
@@ -85,6 +98,7 @@ public sealed class MediaPlayerWidget : WidgetCardBase
 
     private readonly DispatcherTimer _pollTimer;
     private readonly DispatcherTimer _progTimer;
+    private readonly DispatcherTimer _volumeTimer;
 
     private MediaInfo? _media;
     private Lyrics? _lyrics;
@@ -97,7 +111,11 @@ public sealed class MediaPlayerWidget : WidgetCardBase
     private bool _controlBusy;
     private int _detailVersion;
     private long _stateHoldUntil;
+    // 250ms 插值
+    private long _anchorPosition;
+    private long _anchorTick;
     private readonly Dictionary<string, MediaDetail> _infoCache = new();
+    private string _lastSongId = "";
 
     public MediaPlayerWidget(ComponentDefinition definition) : base(definition)
     {
@@ -106,50 +124,69 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         {
             Margin = new Thickness(WidgetSpace.Pad),
             ColumnDefinitions = Avalonia.Controls.ColumnDefinitions.Parse("Auto,*"),
+            RowDefinitions = Avalonia.Controls.RowDefinitions.Parse("*,Auto"),
             ColumnSpacing = 16,
+            RowSpacing = 4,
         };
 
         _coverHost.CornerRadius = new CornerRadius(10);
         _coverHost.BorderThickness = new Thickness(1);
         _coverHost.ClipToBounds = true;
-        _coverHost.VerticalAlignment = VerticalAlignment.Center;
+        _coverHost.VerticalAlignment = VerticalAlignment.Top;
         Grid.SetColumn(_coverHost, 0);
+        Grid.SetRow(_coverHost, 0);
         root.Children.Add(_coverHost);
 
-        var right = new Grid
+        _right = new Grid
         {
-            RowDefinitions = Avalonia.Controls.RowDefinitions.Parse("Auto,Auto,Auto,*,Auto,Auto"),
-            RowSpacing = 2,
+            // 0 歌名 / 1 歌手 / 2 弹性空白 / 3 歌词 / 4 进度条 / 5 按钮+时间
+            RowDefinitions = Avalonia.Controls.RowDefinitions.Parse("Auto,Auto,*,Auto,Auto,Auto"),
+            RowSpacing = 1,
             Margin = new Thickness(0, 1, 0, 1),
+            VerticalAlignment = VerticalAlignment.Top,
         };
+        var right = _right;
         // 关键: 右侧信息必须放在第 2 列, 否则会和封面叠在同一格
         Grid.SetColumn(right, 1);
+        Grid.SetRow(right, 0);
         root.Children.Add(right);
 
-        _appText.FontSize = WidgetType.Micro;
+        _appText.FontSize = 13;
         _appText.FontWeight = WidgetWeight.Emphasis;
         _appPanel.Children.Add(_appDot);
         _appPanel.Children.Add(_appText);
-        Grid.SetRow(_appPanel, 0);
-        right.Children.Add(_appPanel);
+        // 音频源
+        _appPanel.VerticalAlignment = VerticalAlignment.Center;
+        _appPanel.Margin = new Thickness(0, 1, 0, 0);
+        Grid.SetRow(_appPanel, 1);
+        Grid.SetColumn(_appPanel, 0);
+        root.Children.Add(_appPanel);
+
+        // 音量只读
+        Grid.SetRow(_volumeText, 1);
+        Grid.SetColumn(_volumeText, 1);
+        root.Children.Add(_volumeText);
 
         _titleText.VerticalAlignment = VerticalAlignment.Center;
         _titleText.TextWrapping = TextWrapping.Wrap;
         _titleText.TextTrimming = TextTrimming.CharacterEllipsis;
         _titleText.MaxLines = 2;
-        Grid.SetRow(_titleText, 1);
+        // 抵消行高
+        _titleText.Margin = new Thickness(0, -3, 0, 0);
+        Grid.SetRow(_titleText, 0);
         right.Children.Add(_titleText);
 
         _artistText.VerticalAlignment = VerticalAlignment.Center;
         _artistText.TextWrapping = TextWrapping.NoWrap;
         _artistText.TextTrimming = TextTrimming.CharacterEllipsis;
         _artistText.MaxLines = 1;
-        Grid.SetRow(_artistText, 2);
+        Grid.SetRow(_artistText, 1);
         right.Children.Add(_artistText);
 
-        _lyricsText.TextWrapping = TextWrapping.NoWrap;
+        // 歌词两行
+        _lyricsText.TextWrapping = TextWrapping.Wrap;
         _lyricsText.TextTrimming = TextTrimming.CharacterEllipsis;
-        _lyricsText.MaxLines = 1;
+        _lyricsText.MaxLines = 2;
         _lyricsText.Transitions = new Transitions
         {
             new DoubleTransition
@@ -164,14 +201,15 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         right.Children.Add(_centerBlock);
 
         // 进度条独立一行 紧贴控制键上方 比伪波形更安静
-        _wave.Margin = new Thickness(0, 3, 0, 2);
+        _wave.Margin = new Thickness(0, 6, 0, 1);
+        _wave.Height = 4;
         Grid.SetRow(_wave, 4);
         right.Children.Add(_wave);
 
         var btnRow = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = WidgetSpace.GapSm,
+            Spacing = WidgetSpace.Gap,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -182,17 +220,17 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         btnRow.Children.Add(_btnPlay);
         btnRow.Children.Add(_btnNext);
 
+        // 底部行
         _timeText.TextAlignment = TextAlignment.Right;
         _timeText.HorizontalAlignment = HorizontalAlignment.Stretch;
         _timeText.VerticalAlignment = VerticalAlignment.Center;
         _timeText.TextTrimming = TextTrimming.CharacterEllipsis;
         _timeText.MaxLines = 1;
         _timeText.Margin = new Thickness(8, 0, 0, 0);
-
         _bottomRow = new Grid
         {
             ColumnDefinitions = Avalonia.Controls.ColumnDefinitions.Parse("Auto,*"),
-            VerticalAlignment = VerticalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Bottom,
         };
         Grid.SetColumn(btnRow, 0);
         Grid.SetColumn(_timeText, 1);
@@ -211,8 +249,11 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         // 轮询间隔 = cfg.mediaUpdateInterval 秒
         _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Max(1, Config.MediaUpdateInterval.Value)) };
         _pollTimer.Tick += (_, _) => _ = PollAsync();
-        _progTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _progTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _progTimer.Tick += (_, _) => UpdateProgress();
+        _volumeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _volumeTimer.Tick += (_, _) => UpdateVolume();
+        UpdateVolume();
 
         _wave.DarkProvider = () => CardIsDark;
         Config.ShowMediaInfo.ValueChanged += _ => IsVisible = Config.ShowMediaInfo.Value;
@@ -268,9 +309,16 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         }
         if (PreviewSamples.Active)
         {
+            _media = PreviewSamples.Media;
             DisplayNewSong(PreviewSamples.Media);
+            _lyrics = PreviewSamples.MediaLyrics;
+            UpdateLyrics(_position);
+            UpdateProgressUi();
         }
-        _ = PollAsync();
+        else
+        {
+            _ = PollAsync();
+        }
     }
 
     // 默认封面: 强调色薄雾 + 唱片环 + 音符
@@ -332,45 +380,48 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         }
         try
         {
-            await Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                Bitmap bitmap;
-                try
-                {
-                    using var ms = new MemoryStream(data);
-                    bitmap = new Bitmap(ms);
-                }
-                catch (Exception)
-                {
-                    Log.Warning($"[MP] 封面数据解码失败 ({data.Length}B)");
-                    return;
-                }
-                _hasThumb = true;
-                _coverHost.Transitions = null;
-                _coverHost.Opacity = 0;
-                _coverHost.Child = new Image
-                {
-                    Source = bitmap,
-                    Stretch = Stretch.UniformToFill,
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    VerticalAlignment = VerticalAlignment.Stretch,
-                };
-                _coverHost.Transitions = new Transitions
-                {
-                    new DoubleTransition
-                    {
-                        Property = Visual.OpacityProperty,
-                        Duration = TimeSpan.FromMilliseconds(300),
-                        Easing = new Avalonia.Animation.Easings.CubicEaseOut(),
-                    },
-                };
-                _coverHost.Opacity = 1;
-            });
+            await Dispatcher.UIThread.InvokeAsync(() => ApplyCover(data));
         }
         catch (Exception e)
         {
             Log.Debug($"[MP] 应用封面失败 控件已卸载: {e.Message}");
         }
+    }
+
+    // 预览同步封面
+    private void ApplyCover(byte[] data)
+    {
+        Bitmap bitmap;
+        try
+        {
+            using var ms = new MemoryStream(data);
+            bitmap = new Bitmap(ms);
+        }
+        catch (Exception)
+        {
+            Log.Warning($"[MP] 封面数据解码失败 ({data.Length}B)");
+            return;
+        }
+        _hasThumb = true;
+        _coverHost.Transitions = null;
+        _coverHost.Opacity = 0;
+        _coverHost.Child = new Image
+        {
+            Source = bitmap,
+            Stretch = Stretch.UniformToFill,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
+        _coverHost.Transitions = new Transitions
+        {
+            new DoubleTransition
+            {
+                Property = Visual.OpacityProperty,
+                Duration = TimeSpan.FromMilliseconds(300),
+                Easing = new Avalonia.Animation.Easings.CubicEaseOut(),
+            },
+        };
+        _coverHost.Opacity = 1;
     }
 
     private static string DisplayAppName(string? app)
@@ -416,9 +467,15 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         var w = Bounds.Width > 1 ? Bounds.Width : 400;
         var k = Math.Clamp(h / 200.0, 0.62, 1.5);
         var compact = h < 150 || w < 340;
-        var cover = Math.Clamp(Math.Min(h - (compact ? 24 : 34), w * (compact ? 0.28 : 0.32)), 56, 128);
+        // 封面高度
+        const double minTextW = 184;
+        var cover = Math.Clamp(
+            Math.Min(Math.Min(h - 56, w * 0.42), w - 32 - 16 - minTextW),
+            56, 230);
         _coverHost.Width = cover;
         _coverHost.Height = cover;
+        // 右侧整体与封面等高 底行按钮才能和封面底齐平
+        _right.Height = cover;
         _coverHost.CornerRadius = new CornerRadius(Math.Clamp(Config.MediaCoverBorderRadius.Value, 8, 18));
         var coverBorder = ParseRgba(Config.MediaCoverBorderColor.Value);
         _coverHost.BorderBrush = coverBorder is { } cb
@@ -434,33 +491,52 @@ public sealed class MediaPlayerWidget : WidgetCardBase
 
         var ink = p.Text;
         var muted = new SolidColorBrush(ink, CardInk.MutedOpacity);
-        var faint = new SolidColorBrush(ink, CardInk.FaintOpacity);
+        // 高不足 210 时整体降半档 保证两行歌名 + 两行歌词仍装得下
+        var tight = h < 210;
         _appText.Foreground = muted;
-        _appText.FontSize = Math.Clamp(Math.Round(WidgetType.Micro * k, 1), 9.5, WidgetType.Label);
+        _appText.FontSize = 13;
         _appText.FontWeight = WidgetWeight.Emphasis;
+        _volumeText.Foreground = muted;
         _titleText.Foreground = new SolidColorBrush(ink);
-        var titleSize = Math.Clamp(Math.Round(WidgetType.Title * k, 1), WidgetType.Body, 22);
+        var textW = Math.Max(120, w - 32 - cover - 16);
+        // 歌名比原来收一档 再按实际字宽收缩 9 字标题稳定一行
+        var titleSize = tight ? 20d : 22d;
+        var titleText = _titleText.Text ?? "";
+        if (titleText.Length > 0)
+        {
+            var family = HasKana(titleText) ? JpFont : WidgetFonts.Ui;
+            while (titleSize > 15 && MeasureText(titleText, titleSize, family) > textW)
+            {
+                titleSize -= 0.5;
+            }
+        }
         _titleText.FontSize = titleSize;
-        _titleText.LineHeight = WidgetType.LineHeight(titleSize, WidgetType.TightLineHeight);
-        _titleText.FontWeight = WidgetWeight.Title;
+        _titleText.LineHeight = WidgetType.LineHeight(titleSize, 1.18);
+        _titleText.FontWeight = WidgetWeight.Emphasis;
         _titleText.MaxLines = compact ? 1 : 2;
         _titleText.TextWrapping = compact ? TextWrapping.NoWrap : TextWrapping.Wrap;
         _artistText.Foreground = muted;
-        _artistText.FontSize = Math.Clamp(Math.Round(WidgetType.Label * k, 1), 10, WidgetType.Title);
+        _artistText.FontSize = Math.Max(11, Math.Round(titleSize * 0.5));
+        var lyricsSize = tight ? 16.0 : WidgetType.Body;
         _lyricsText.Foreground = muted;
-        _lyricsText.FontSize = Math.Clamp(Math.Round(WidgetType.Label * k, 1), 10, 15);
+        _lyricsText.FontSize = Math.Clamp(lyricsSize * k, WidgetType.Label, WidgetType.Body);
+        _lyricsText.LineHeight = WidgetType.LineHeight(_lyricsText.FontSize, 1.2);
         _lyricsText.FontWeight = WidgetWeight.Body;
-        _timeText.Foreground = new SolidColorBrush(ink, WidgetInk.DimOpacity);
-        _timeText.FontSize = Math.Clamp(Math.Round(WidgetType.Micro * k, 1), 9.5, WidgetType.Label);
+        // 文字列窄时按钮缩一档 时间在底行右侧
+        var compactControls = textW < 190;
+        _timeText.Foreground = new SolidColorBrush(ink, WidgetInk.MutedOpacity);
+        _timeText.FontSize = WidgetType.Micro;
         _timeText.FontWeight = WidgetWeight.Emphasis;
-        _wave.Height = 6;
+        _wave.Height = 4;
         _wave.InvalidateVisual();
 
-        var playSize = Math.Clamp(32 * k, 26, 44);
-        var sideSize = Math.Clamp(28 * k, 22, 36);
-        _btnPlay.Configure(playSize, playSize * 0.44, CardAccent.Value, OnAccentColor(CardAccent.Value));
-        _btnPrev.Configure(sideSize, sideSize * 0.64, CardAccent.Value, ink);
-        _btnNext.Configure(sideSize, sideSize * 0.64, CardAccent.Value, ink);
+        // 纯图案按钮: 只留字形 不再有绿色圆底
+        var playSize = tight ? 28 : compactControls ? 30 : 34;
+        var sideSize = tight ? 24 : compactControls ? 26 : 30;
+        _btnPlay.Configure(playSize, playSize * 0.92, CardAccent.Value, ink);
+        _btnPrev.Configure(sideSize, sideSize * 0.92, CardAccent.Value, ink);
+        _btnNext.Configure(sideSize, sideSize * 0.92, CardAccent.Value, ink);
+        ApplyTextFont();
 
         // 自定义背景模式
         if (Config.MediaUseCustomBg.Value)
@@ -482,18 +558,52 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         UpdatePlayState();
     }
 
-    private static Color OnAccentColor(Color accent)
+    // 括号整组不拆行 避免 "（完 / 整版）"
+    private static string GlueBrackets(string text) =>
+        Regex.Replace(text, @"[（(【\[「『][^）)】\]」』]*[）)】\]」』]", m =>
+            string.Join("\u2060", m.Value.Select(c => c.ToString())));
+
+    private static bool HasKana(string text)
     {
-        var luminance = (0.299 * accent.R + 0.587 * accent.G + 0.114 * accent.B) / 255.0;
-        return luminance > 0.62 ? Color.FromRgb(22, 22, 22) : Colors.White;
+        foreach (var ch in text)
+        {
+            if (ch is >= '\u3040' and <= '\u30FF')
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void ApplyTextFont()
+    {
+        var family = HasKana(_titleText.Text + _artistText.Text + _lyricsText.Text)
+            ? JpFont
+            : WidgetFonts.Ui;
+        _titleText.FontFamily = family;
+        _artistText.FontFamily = family;
+        _lyricsText.FontFamily = family;
+    }
+
+    // 实际字宽 用于歌名自适应 比"字数/宽度"估算可靠
+    private static double MeasureText(string text, double size, FontFamily family)
+    {
+        var formatted = new FormattedText(
+            text,
+            CultureInfo.CurrentCulture,
+            FlowDirection.LeftToRight,
+            new Typeface(family, FontStyle.Normal, WidgetWeight.Emphasis),
+            size,
+            Brushes.Black);
+        return formatted.WidthIncludingTrailingWhitespace;
     }
 
     private void UpdatePlayState()
     {
-        // FluentIcon PLAY/PAUSE_BOLD 等价字形
-        _btnPlay.Glyph = _playing ? "\uE769" : "\uE768";
-        _btnPrev.Glyph = "\uE892";
-        _btnNext.Glyph = "\uE893";
+        // FluentAvalonia 内嵌 Symbols filled 字形 与 Win11 媒体播放器一致
+        _btnPlay.Symbol = _playing ? FASymbol.PauseFilled : FASymbol.PlayFilled;
+        _btnPrev.Symbol = FASymbol.PreviousFilled;
+        _btnNext.Symbol = FASymbol.NextFilled;
         var p = WidgetSurfacePalette.Resolve(CardIsDark);
         _appDot.Background = _media is null
             ? new SolidColorBrush(p.Text, 0.25)
@@ -579,13 +689,26 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         var newSong = m.TitleArtist != _lastTa;
         if (newSong)
         {
+            _lastSongId = m.SongId;
             DisplayNewSong(m);
         }
         else
         {
-            SyncPosition(m.PositionMs, m.IsPlaying);
+            // song_id 迟到: 丢弃旧缓存重新拉详情
+            if (m.SongId.Length > 0 && m.SongId != _lastSongId)
+            {
+                _lastSongId = m.SongId;
+                if (_infoCache.Remove(m.TitleArtist))
+                {
+                    _ = FetchDetailAsync(m, _detailVersion);
+                }
+            }
             // 刚点过播放/暂停时先保持本地乐观状态, 等系统会话追上再换图标
-            if (Environment.TickCount64 >= _stateHoldUntil)
+            var now = Environment.TickCount64;
+            var effectivePlaying = now < _stateHoldUntil ? _playing : m.IsPlaying;
+            SyncPosition(m.PositionMs, effectivePlaying);
+            _position = effectivePlaying ? PredictPosition() : _anchorPosition;
+            if (now >= _stateHoldUntil)
             {
                 _playing = m.IsPlaying;
             }
@@ -603,22 +726,48 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         _coverHost.IsVisible = Config.ShowMediaCover.Value;
     }
 
-    // 系统时间轴偶尔是旧快照: 小回跳直接忽略, 大跳变才认作拖动/切段
+    // 系统时间轴偶尔是旧快照: 小回跳忽略, 大跳变才认作拖动/切段
     private void SyncPosition(long reportedMs, bool playing)
     {
         var reported = Math.Max(0, reportedMs);
+        var predicted = PredictPosition();
         if (!playing)
         {
-            if (Math.Abs(reported - _position) > 2500)
+            if (Math.Abs(reported - _anchorPosition) > 600)
             {
-                _position = reported;
+                SetAnchor(reported);
             }
             return;
         }
-        if (reported > _position + 700 || reported < _position - 3000)
+        if (reported > predicted + 700 || reported < predicted - 3000)
         {
-            _position = reported;
+            SetAnchor(reported);
         }
+        else if (reported > predicted + 120)
+        {
+            // 系统略微领先时向前对齐 避免累计漂移
+            SetAnchor(reported);
+        }
+    }
+
+    // 进度锚点
+    private void SetAnchor(long positionMs)
+    {
+        _anchorPosition = Math.Max(0, positionMs);
+        _anchorTick = Environment.TickCount64;
+        _position = _anchorPosition;
+    }
+
+    // 播放中按单调时钟推算当前位置 250ms 一帧
+    private long PredictPosition()
+    {
+        if (!_playing)
+        {
+            return _anchorPosition;
+        }
+        var elapsed = Math.Max(0, Environment.TickCount64 - _anchorTick);
+        var position = _anchorPosition + elapsed;
+        return _duration > 0 ? Math.Min(_duration, position) : position;
     }
 
     // 新歌
@@ -627,9 +776,9 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         _lastTa = m.TitleArtist;
         _detailVersion++;
         _stateHoldUntil = 0;
-        _position = Math.Max(0, m.PositionMs);
         _playing = m.IsPlaying;
         _duration = Math.Max(0, m.DurationMs);
+        SetAnchor(Math.Max(0, m.PositionMs));
         _hasThumb = false;
 
         // 淡入复位 + 默认封面
@@ -648,15 +797,25 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         _appPanel.IsVisible = appName.Length > 0;
 
         var title = m.Title.Length > 0 ? m.Title : AppUtils.Tr("media.unknown_song");
-        _titleText.Text = title;
+        _titleText.Text = GlueBrackets(title);
         _artistText.Text = FormatArtist(m.Artist);
         _artistText.IsVisible = _artistText.Text.Length > 0;
+        ApplyTextFont();
+        // 歌名长度变了 需要重算自适应字号
+        ApplyStyle();
         Log.Info($"[MP] 新曲 {appName} · {title} · {_artistText.Text} · song_id={m.SongId} · pos={_position}ms");
 
         UpdatePlayState();
         if (m.ThumbnailData is { Length: > 0 })
         {
-            _ = LoadCoverAsync(m.ThumbnailData);
+            if (PreviewSamples.Active)
+            {
+                ApplyCover(m.ThumbnailData);
+            }
+            else
+            {
+                _ = LoadCoverAsync(m.ThumbnailData);
+            }
         }
         if (_infoCache.TryGetValue(m.TitleArtist, out var cached))
         {
@@ -693,20 +852,53 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         _stateHoldUntil = 0;
         _playing = false;
         _duration = 0;
-        _position = 0;
+        SetAnchor(0);
         _detailVersion++;
         SetDefaultCover(muted: true);
         _coverHost.IsVisible = Config.ShowMediaCover.Value;
         UpdatePlayState();
     }
 
-    // 进度秒推
+    protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (!PreviewSamples.Active)
+        {
+            _volumeTimer.Start();
+            UpdateVolume();
+        }
+    }
+
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        _volumeTimer.Stop();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    // 系统音量只读显示 图标/百分比同一基线
+    private void UpdateVolume()
+    {
+        var volume = PreviewSamples.Active ? 0.42 : Audio.Volume;
+        var percent = (int)Math.Round(Math.Clamp(volume, 0, 1) * 100);
+        var glyph = percent == 0 ? AppIcons.Mute : AppIcons.Volume;
+        var inlines = _volumeText.Inlines ??= new Avalonia.Controls.Documents.InlineCollection();
+        inlines.Clear();
+        inlines.Add(new Avalonia.Controls.Documents.Run(glyph)
+        {
+            FontFamily = AppIcons.Family,
+            FontSize = 13,
+        });
+        inlines.Add(new Avalonia.Controls.Documents.Run($"  {percent}%")
+        {
+            FontFamily = WidgetFonts.Ui,
+            FontSize = 13,
+        });
+    }
+
+    // 进度 250ms 插值
     private void UpdateProgress()
     {
-        if (_playing && _duration > 0)
-        {
-            _position = Math.Min(_position + 1000, _duration);
-        }
+        _position = _playing ? PredictPosition() : _anchorPosition;
         UpdateProgressUi();
         if (_lyrics is not null)
         {
@@ -754,6 +946,7 @@ public sealed class MediaPlayerWidget : WidgetCardBase
             _lyricsText.Opacity = 0;
             _lyricsText.Text = text;
             _lyricsText.IsVisible = text.Length > 0;
+            ApplyTextFont();
             Dispatcher.UIThread.Post(() => _lyricsText.Opacity = 1);
         }
         else
@@ -792,10 +985,14 @@ public sealed class MediaPlayerWidget : WidgetCardBase
             {
                 return;
             }
-            _infoCache[m.TitleArtist] = result;
-            if (_infoCache.Count > 60)
+            // 全空结果不缓存 下次重试
+            if (result.Cover is not null || result.Lyrics is not null || result.Duration > 0)
             {
-                _infoCache.Remove(_infoCache.Keys.First());
+                _infoCache[m.TitleArtist] = result;
+                if (_infoCache.Count > 60)
+                {
+                    _infoCache.Remove(_infoCache.Keys.First());
+                }
             }
             Log.Info($"[MP] 详情完成 cover={(result.Cover is not null)} lyrics={(result.Lyrics is not null)} dur={result.Duration}ms");
             if (_media is not null && _media.TitleArtist == m.TitleArtist)
@@ -835,10 +1032,14 @@ public sealed class MediaPlayerWidget : WidgetCardBase
             return;
         }
         _controlBusy = true;
+        // 先按当前推算位置落锚 暂停/继续都从这里续
+        _position = PredictPosition();
         var targetPlaying = !_playing;
         _playing = targetPlaying;
-        _stateHoldUntil = Environment.TickCount64 + 1600;
+        SetAnchor(_position);
+        _stateHoldUntil = Environment.TickCount64 + 2000;
         UpdatePlayState();
+        UpdateProgressUi();
         try
         {
             var ok = await MediaServices.MediaControlAsync(targetPlaying ? "play" : "pause", _media?.AppName);
@@ -847,8 +1048,10 @@ public sealed class MediaPlayerWidget : WidgetCardBase
                 Log.Warning($"[MP] 控制命令 '{(targetPlaying ? "play" : "pause")}' 未确认");
                 // 命令没被系统接受时立刻回退图标, 不要让乐观状态停住
                 _playing = !targetPlaying;
+                SetAnchor(_position);
                 _stateHoldUntil = 0;
                 UpdatePlayState();
+                UpdateProgressUi();
             }
         }
         catch (Exception e)

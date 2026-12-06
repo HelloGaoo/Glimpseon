@@ -431,11 +431,70 @@ public sealed class ComponentManager
         return counts;
     }
 
+    // 外观覆盖键
+    private static readonly string[] AppearanceKeys = { "bg_opacity", "corner_radius" };
+
+    private static bool IsAppearanceOnly(JsonElement? previous, JsonObject next)
+    {
+        var oldObj = previous is { ValueKind: JsonValueKind.Object } prev
+            ? JsonNode.Parse(prev.GetRawText()) as JsonObject ?? new JsonObject()
+            : new JsonObject();
+        foreach (var key in AppearanceKeys)
+        {
+            oldObj.Remove(key);
+        }
+        var nextCopy = (JsonObject)next.DeepClone();
+        foreach (var key in AppearanceKeys)
+        {
+            nextCopy.Remove(key);
+        }
+        return JsonNode.DeepEquals(oldObj, nextCopy);
+    }
+
+    // 清除外观覆盖
+    public void ClearAppearanceOverrides()
+    {
+        var cleared = 0;
+        foreach (var (compId, data) in _componentData)
+        {
+            if (data.Config is not { ValueKind: JsonValueKind.Object } cfg)
+            {
+                continue;
+            }
+            var obj = JsonNode.Parse(cfg.GetRawText()) as JsonObject;
+            if (obj is null || (!obj.ContainsKey("bg_opacity") && !obj.ContainsKey("corner_radius")))
+            {
+                continue;
+            }
+            obj.Remove("bg_opacity");
+            obj.Remove("corner_radius");
+            data.Config = JsonSerializer.Deserialize<JsonElement>(obj.ToJsonString());
+            if (Components.TryGetValue(compId, out var widget) && widget is WidgetCardBase card)
+            {
+                card.ApplyComponentConfig(data.Config);
+            }
+            cleared++;
+        }
+        if (cleared > 0)
+        {
+            SaveComponents();
+            Log.Info($"[CM] 已清除 {cleared} 个组件外观覆盖");
+        }
+    }
+
     // 写配置并重建
     public void UpdateComponentConfig(string compId, JsonObject config)
     {
         if (!_componentData.TryGetValue(compId, out var data) || !Components.TryGetValue(compId, out var old))
         {
+            return;
+        }
+        if (IsAppearanceOnly(data.Config, config) && old is WidgetCardBase card)
+        {
+            data.Config = JsonSerializer.Deserialize<JsonElement>(config.ToJsonString());
+            card.ApplyComponentConfig(data.Config);
+            SaveComponents();
+            Log.Info($"[CM] 组件外观已更新: {compId}");
             return;
         }
         data.Config = JsonSerializer.Deserialize<JsonElement>(config.ToJsonString());
@@ -456,45 +515,6 @@ public sealed class ComponentManager
         _home.AfterComponentRebuilt(fresh);
         SaveComponents();
         Log.Info($"[CM] 组件配置已更新: {compId}");
-    }
-
-    // 换肤重建
-    public void RebuildAllForAppearance()
-    {
-        var rebuilt = 0;
-        foreach (var compId in Components.Keys.ToList())
-        {
-            if (!_componentData.TryGetValue(compId, out var data) || !Components.TryGetValue(compId, out var old))
-            {
-                continue;
-            }
-            try
-            {
-                var (px, py) = old.GetPositionPercent();
-                var scale = old.DpiScale;
-                var visible = old.IsVisible;
-                // 先建后删
-                var fresh = CreateWidget(data);
-                if (fresh is null)
-                {
-                    Log.Warning($"[CM] 外观重建跳过 {compId}: 工厂返回空");
-                    continue;
-                }
-                (old.Parent as Panel)?.Children.Remove(old);
-                Components[compId] = fresh;
-                fresh.SetPositionPercent(px, py);
-                fresh.ApplyPercent();
-                fresh.DpiScale = scale;
-                fresh.IsVisible = visible;
-                _home.AfterComponentRebuilt(fresh);
-                rebuilt++;
-            }
-            catch (Exception e)
-            {
-                Log.Error($"[CM] 外观重建失败 {compId}: {e.GetType().Name}: {e.Message}");
-            }
-        }
-        Log.Info($"[CM] 换肤重建 {rebuilt} 个组件");
     }
 
     public string? AddComponent(string compType, string compStyle, int pageIndex)

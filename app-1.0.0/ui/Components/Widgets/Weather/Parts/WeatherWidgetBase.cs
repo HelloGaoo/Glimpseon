@@ -162,40 +162,16 @@ public abstract class WeatherWidgetBase : WidgetCardBase
         };
     }
 
-    // SVG 天气图标 对齐原版 render_svg_icon
-    // 注意: Svg 构造参数是 baseUri, 不会自动加载文件, 必须显式赋 SvgSource (探针实测 Path/加载行为)
-    protected static Avalonia.Svg.Skia.SvgSource? MakeSvgSource(string? iconName)
+    // 同步栅格化
+    protected void SetIcon(Image image, string? iconName, double size)
     {
-        if (string.IsNullOrEmpty(iconName))
-        {
-            return null;
-        }
-        try
-        {
-            var path = WeatherMaps.GetWeatherIconPath(iconName);
-            if (!File.Exists(path))
-            {
-                return null;
-            }
-            return Avalonia.Svg.Skia.SvgSource.Load(path, null);
-        }
-        catch (Exception e)
-        {
-
-            Log.Debug($"[SW] 求值失败: {e.Message}");
-            return null;
-        }
-    }
-
-    protected static Avalonia.Svg.Skia.Svg? MakeSvgIcon(string? iconName, double size)
-    {
-        var source = MakeSvgSource(iconName);
-        if (source is null)
-        {
-            return null;
-        }
-        var path = WeatherMaps.GetWeatherIconPath(iconName!);
-        return new Avalonia.Svg.Skia.Svg(new Uri(path)) { Width = size, Height = size, SvgSource = source };
+        var bitmap = string.IsNullOrEmpty(iconName)
+            ? null
+            : SvgRaster.Render(WeatherMaps.GetWeatherIconPath(iconName), size);
+        image.Source = bitmap;
+        image.Width = size;
+        image.Height = size;
+        image.IsVisible = bitmap is not null;
     }
 
     protected abstract void ApplyWeatherStyle();

@@ -32,7 +32,7 @@ namespace Glimpseon.UI;
 /// </summary>
 public sealed class DiskUsageWidget : WidgetCardBase
 {
-    private readonly StackPanel _rows = new() { Spacing = 6 };
+    private readonly StackPanel _rows = new() { Spacing = 3 };
     private readonly List<DriveUsage> _drives = new();
     private readonly DispatcherTimer _timer;
     private readonly TextBlock _count = new()
@@ -53,6 +53,8 @@ public sealed class DiskUsageWidget : WidgetCardBase
         var scroll = new ScrollViewer
         {
             Content = _rows,
+            // 右侧留 4px 滚动条不吃正文
+            Padding = new Thickness(0, 0, 4, 0),
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
         };
@@ -60,7 +62,7 @@ public sealed class DiskUsageWidget : WidgetCardBase
         var root = new Grid
         {
             RowDefinitions = RowDefinitions.Parse("Auto,*"),
-            RowSpacing = WidgetSpace.GapSm,
+            RowSpacing = WidgetSpace.GapXs,
             Margin = new Thickness(WidgetSpace.PadCompact),
         };
         root.Children.Add(top);
@@ -161,7 +163,7 @@ public sealed class DiskUsageWidget : WidgetCardBase
         bar.Set(percent, CardChrome.Level(percent), Color.FromArgb(36, p.Text.R, p.Text.G, p.Text.B));
         return new StackPanel
         {
-            Spacing = 3,
+            Spacing = 1,
             Children = { top, bar },
         };
     }

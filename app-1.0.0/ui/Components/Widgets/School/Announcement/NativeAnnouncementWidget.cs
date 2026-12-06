@@ -108,29 +108,20 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
         _countBorder.CornerRadius = new CornerRadius(WidgetSpace.RadiusPill);
         _countBorder.VerticalAlignment = VerticalAlignment.Center;
 
-        _addBtn.Child = new TextBlock { Text = "+ " + AppUtils.Tr("announcement.add"), FontSize = WidgetType.Body, FontWeight = WidgetWeight.Title };
-        _addBtn.Padding = new Thickness(WidgetSpace.Gap, WidgetSpace.GapXs);
+        _addBtn.Child = new TextBlock { Text = "+ " + AppUtils.Tr("announcement.add"), FontSize = WidgetType.Label, FontWeight = WidgetWeight.Title };
+        _addBtn.Padding = new Thickness(10, 3);
         _addBtn.CornerRadius = new CornerRadius(WidgetSpace.RadiusInner);
         _addBtn.Cursor = new Cursor(StandardCursorType.Hand);
         _addBtn.VerticalAlignment = VerticalAlignment.Center;
-        _addBtn.PointerEntered += (_, _) =>
-        {
-            var a = NativeTheme.Accent();
-            _addBtn.Background = new SolidColorBrush(Color.FromArgb(33, a.R, a.G, a.B));
-            ((TextBlock)_addBtn.Child!).Foreground = new SolidColorBrush(a);
-        };
-        _addBtn.PointerExited += (_, _) =>
-        {
-            _addBtn.Background = new SolidColorBrush(CardTheme.T("chip", IsDarkNow));
-            ((TextBlock)_addBtn.Child!).Foreground = new SolidColorBrush(CardTheme.T("sub", IsDarkNow));
-        };
+        _addBtn.PointerEntered += (_, _) => StyleAddBtn(48);
+        _addBtn.PointerExited += (_, _) => StyleAddBtn(28);
         _addBtn.PointerReleased += (_, _) => StartAdd();
 
         _clearBtn.Child = _clearText;
         _clearText.Text = AppUtils.Tr("announcement.clear");
-        _clearText.FontSize = WidgetType.Body;
+        _clearText.FontSize = WidgetType.Label;
         _clearText.FontWeight = WidgetWeight.Title;
-        _clearBtn.Padding = new Thickness(WidgetSpace.Gap, WidgetSpace.GapXs);
+        _clearBtn.Padding = new Thickness(10, 3);
         _clearBtn.CornerRadius = new CornerRadius(WidgetSpace.RadiusInner);
         _clearBtn.Cursor = new Cursor(StandardCursorType.Hand);
         _clearBtn.VerticalAlignment = VerticalAlignment.Center;
@@ -138,7 +129,7 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
 
         var topGrid = new Grid { ColumnDefinitions = Avalonia.Controls.ColumnDefinitions.Parse("Auto,Auto,*,Auto,Auto,Auto") };
         topGrid.ColumnSpacing = WidgetSpace.Gap;
-        var anHistoryBtn = CardTheme.TagButton(AppUtils.Tr("announcement.history"), WidgetType.Label, IsDarkNow);
+        var anHistoryBtn = CardTheme.TagButton(AppUtils.Tr("announcement.history"), WidgetType.Label, () => IsDarkNow);
         anHistoryBtn.PointerReleased += (_, _) => ComponentExpander.Show(this, AppUtils.Tr("announcement.history"),
             DailyLogPanel.ForAnnouncements());
         Grid.SetColumn(_title, 0);
@@ -379,6 +370,14 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
         input.SelectAll();
     }
 
+    // 主操作强调
+    private void StyleAddBtn(int alpha = 28)
+    {
+        var a = NativeTheme.Accent();
+        _addBtn.Background = new SolidColorBrush(Color.FromArgb((byte)alpha, a.R, a.G, a.B));
+        ((TextBlock)_addBtn.Child!).Foreground = new SolidColorBrush(a);
+    }
+
     private void Render()
     {
         var dark = IsDarkNow;
@@ -389,8 +388,7 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
         _countBorder.Background = new SolidColorBrush(CardTheme.T("chip", dark));
         _countChip.Text = _items.Count > 0 ? _items.Count.ToString() : "";
         _countBorder.IsVisible = _items.Count > 0;
-        _addBtn.Background = new SolidColorBrush(CardTheme.T("chip", dark));
-        ((TextBlock)_addBtn.Child!).Foreground = new SolidColorBrush(CardTheme.T("sub", dark));
+        StyleAddBtn();
         if (!_clearArmed)
         {
             _clearBtn.Background = new SolidColorBrush(CardTheme.T("chip", dark));
@@ -448,10 +446,11 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
                     },
                 });
             }
-            var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(0, 0, 0, 0), Opacity = WidgetInk.DimOpacity };
-            var editBtn = CardTheme.IconButton("✎", 24, false, () => IsDarkNow);
+            // 悬停显示
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(0, 0, 0, 0), Opacity = 0 };
+            var editBtn = CardTheme.IconButton(AppIcons.Edit, 24, false, () => IsDarkNow, iconFont: true);
             editBtn.PointerReleased += (_, _) => StartEdit(idx, textHost);
-            var delBtn = CardTheme.IconButton("×", 24, false, () => IsDarkNow);
+            var delBtn = CardTheme.IconButton(AppIcons.Close, 24, true, () => IsDarkNow, iconFont: true);
             delBtn.PointerReleased += (_, _) =>
             {
                 _items.RemoveAt(idx);
@@ -473,6 +472,7 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
                 Height = 6,
                 CornerRadius = new CornerRadius(3),
                 Background = new SolidColorBrush(accent),
+                VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, WidgetSpace.Gap, 0, 0),
             };
 
@@ -495,7 +495,7 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
                 Child = itemGrid,
             };
             itemBorder.PointerEntered += (_, _) => btns.Opacity = 1;
-            itemBorder.PointerExited += (_, _) => btns.Opacity = WidgetInk.DimOpacity;
+            itemBorder.PointerExited += (_, _) => btns.Opacity = 0;
             _list.Children.Add(itemBorder);
         }
         InvalidateVisual();

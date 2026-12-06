@@ -1,4 +1,4 @@
-// Glimpseon
+﻿// Glimpseon
 // Copyright (C) 2026 HelloGaoo
 //
 // This program is free software: you can redistribute it and/or modify
@@ -798,9 +798,9 @@ public sealed class WidgetSurfacePalette
         ? new()
         {
             Card = Color.FromRgb(30, 30, 30),
-            Text = Color.Parse("#ececec"),
-            Sub = Color.Parse("#8f8f8f"),
-            Line = Color.FromRgb(61, 61, 61),
+            Text = Colors.White,
+            Sub = Color.Parse("#c8c8c8"),
+            Line = Color.FromRgb(74, 74, 74),
             BandA = Color.FromRgb(30, 30, 30),
             BandB = Color.FromRgb(37, 37, 37),
             Gutter = Color.FromRgb(43, 43, 43),
@@ -808,9 +808,9 @@ public sealed class WidgetSurfacePalette
         : new()
         {
             Card = Colors.White,
-            Text = Color.Parse("#1c1c1c"),
-            Sub = Color.Parse("#8a8a8a"),
-            Line = Color.FromRgb(208, 208, 208),
+            Text = Colors.Black,
+            Sub = Color.Parse("#4d4d4d"),
+            Line = Color.FromRgb(200, 200, 200),
             BandA = Colors.White,
             BandB = Color.FromRgb(246, 246, 246),
             Gutter = Color.FromRgb(240, 240, 240),
@@ -824,7 +824,7 @@ public sealed class WidgetSurfacePalette
 }
 
 // 组件字色令牌 四档弱化 全库统一
-/// <summary>字色四档: Fg 全值 / Muted 0.62 / Faint 0.30 / Sub 走色板</summary>
+/// <summary>字色四档</summary>
 public static class CardInk
 {
     // 与 WidgetInk 同源 避免两套弱化档位
@@ -833,10 +833,10 @@ public static class CardInk
 
     public static SolidColorBrush Fg(WidgetSurfacePalette p) => new(p.Text);
 
-    // 次级文本 62% 弱化
+    // 次级文本 88% 弱化
     public static SolidColorBrush Muted(WidgetSurfacePalette p) => new(p.Text, MutedOpacity);
 
-    // 极弱 占位/脚注 38%
+    // 极弱 占位/脚注 72%
     public static SolidColorBrush Faint(WidgetSurfacePalette p) => new(p.Text, FaintOpacity);
 
     // 语义色: 警示/危险 阈值触发

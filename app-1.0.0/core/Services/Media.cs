@@ -268,6 +268,12 @@ public sealed class NeteaseCloudMusicSource : MediaSourceBase
         {
             return null;
         }
+        // song_id 落后时跳过
+        if (await GetVerifiedDetailAsync(media) is null)
+        {
+            Log.Debug($"网易云 song_id 与当前标题不一致 跳过歌词 song_id={media.SongId} title='{media.Title}'");
+            return null;
+        }
         var key = $"lyric_{media.SongId}";
         if (_cache.TryGet(key, out var cached))
         {
@@ -315,12 +321,18 @@ public sealed class NeteaseCloudMusicSource : MediaSourceBase
         {
             return null;
         }
+        var detail = await GetVerifiedDetailAsync(media);
+        if (detail is null)
+        {
+            // 系统缩略图兜底
+            var live = await GsmTcSource.TryGetThumbnailAsync("cloudmusic");
+            return live is { Length: > 0 } ? live : null;
+        }
         var key = $"cover_{media.SongId}";
         if (_cache.TryGet(key, out var cached))
         {
             return (byte[])cached;
         }
-        var detail = await GetDetailAsync(media.SongId);
         if (detail is not null && detail.CoverUrl.Length > 0)
         {
             var url = detail.CoverUrl;
@@ -355,7 +367,7 @@ public sealed class NeteaseCloudMusicSource : MediaSourceBase
         }
         if (media is { SongId.Length: > 0 })
         {
-            var detail = await GetDetailAsync(media.SongId);
+            var detail = await GetVerifiedDetailAsync(media);
             if (detail is not null)
             {
                 Log.Info($"网易云时长补全 song_id={media.SongId} {detail.Duration} ms");
@@ -716,6 +728,38 @@ public sealed class NeteaseCloudMusicSource : MediaSourceBase
             Log.Warning($"网易云api请求失败: {endpoint} - {e.Message}");
             return null;
         }
+    }
+
+    // song_id 校验
+    private async Task<SongDetail?> GetVerifiedDetailAsync(MediaInfo media)
+    {
+        if (media.SongId.Length == 0)
+        {
+            return null;
+        }
+        var detail = await GetDetailAsync(media.SongId);
+        if (detail is null)
+        {
+            return null;
+        }
+        if (!SameSongTitle(media.Title, detail.Name))
+        {
+            Log.Warning($"网易云 song_id 与标题不符 丢弃 song_id={media.SongId} 详情='{detail.Name}' 标题='{media.Title}'");
+            return null;
+        }
+        return detail;
+    }
+
+    private static bool SameSongTitle(string title, string detailName)
+    {
+        static string Normalize(string s) => new((s ?? "").Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        var a = Normalize(title);
+        var b = Normalize(detailName);
+        if (a.Length < 2 || b.Length < 2)
+        {
+            return true;
+        }
+        return a.Contains(b, StringComparison.Ordinal) || b.Contains(a, StringComparison.Ordinal);
     }
 
     private async Task<SongDetail?> GetDetailAsync(string songId)

@@ -57,17 +57,17 @@ public sealed class NativeDailySentenceWidget : WidgetCardBase
 {
     private static Color T(string key, bool dark) => dark ? key switch
     {
-        "en1" => NativeTheme.Parse("#f5f5f5"),
+        "en1" => Colors.White,
         "en2" => NativeTheme.Parse("#9dbdae"),
-        "zh" => NativeTheme.Rgba(255, 255, 255, 0.72),
-        "date_c" => NativeTheme.Rgba(255, 255, 255, 0.45),
+        "zh" => Colors.White,
+        "date_c" => NativeTheme.Rgba(255, 255, 255, 0.70),
         _ => Colors.White,
     } : key switch
     {
-        "en1" => NativeTheme.Parse("#1f2937"),
+        "en1" => Colors.Black,
         "en2" => NativeTheme.Parse("#4f7a6b"),
-        "zh" => NativeTheme.Rgba(40, 40, 40, 0.78),
-        "date_c" => NativeTheme.Rgba(60, 60, 60, 0.5),
+        "zh" => Colors.Black,
+        "date_c" => NativeTheme.Rgba(0, 0, 0, 0.70),
         _ => Colors.Black,
     };
 
@@ -116,7 +116,8 @@ public sealed class NativeDailySentenceWidget : WidgetCardBase
         var serif = new FontFamily(NativeTheme.SerifFont);
 
         _quote.Text = "“";
-        _quote.FontFamily = serif;
+        // 引号西文
+        _quote.FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI");
         _quote.FontSize = 118;
         _quote.HorizontalAlignment = HorizontalAlignment.Left;
         _quote.VerticalAlignment = VerticalAlignment.Top;
@@ -126,9 +127,9 @@ public sealed class NativeDailySentenceWidget : WidgetCardBase
         _en.FontFamily = serif;
         _en.FontStyle = FontStyle.Italic;
         _en.FontWeight = WidgetWeight.Title;
-        _en.FontSize = 27;
+        _en.FontSize = 26;
         _en.TextWrapping = TextWrapping.Wrap;
-        _en.LineHeight = 27 * 1.42;
+        _en.LineHeight = 26 * 1.34;
 
         // 中文: 左侧 3px accent 边线
         _zh.FontSize = WidgetType.Headline;
@@ -147,8 +148,8 @@ public sealed class NativeDailySentenceWidget : WidgetCardBase
         _date.FontSize = WidgetType.Label;
         _date.LetterSpacing = 1.5;
         _date.HorizontalAlignment = HorizontalAlignment.Right;
-        _date.VerticalAlignment = VerticalAlignment.Top;
-        _date.Margin = new Thickness(0, 16, 18, 0);
+        _date.VerticalAlignment = VerticalAlignment.Center;
+        _date.Margin = new Thickness(0, 0, 18, 0);
 
         _bar.Width = 150;
         _bar.Height = 2;
@@ -160,12 +161,17 @@ public sealed class NativeDailySentenceWidget : WidgetCardBase
         content.Children.Add(_en);
         content.Children.Add(zhBorder);
 
-        var pad = new Border { Padding = new Thickness(56, 20, 24, 24), Child = content };
+        var pad = new Border { Padding = new Thickness(56, 12, 24, 14), Child = content };
 
-        var root = new Grid();
-        root.Children.Add(pad);
-        root.Children.Add(_quote);
+        // 日期独立行
+        var root = new Grid { RowDefinitions = Avalonia.Controls.RowDefinitions.Parse("Auto,*") };
+        Grid.SetRow(_date, 0);
         root.Children.Add(_date);
+        Grid.SetRow(pad, 1);
+        root.Children.Add(pad);
+        Grid.SetRowSpan(_quote, 2);
+        root.Children.Add(_quote);
+        Grid.SetRow(_bar, 1);
         root.Children.Add(_bar);
         Card.Child = root;
         Content = Card;
@@ -182,6 +188,18 @@ public sealed class NativeDailySentenceWidget : WidgetCardBase
 
     private async System.Threading.Tasks.Task RefreshAsync()
     {
+        // 预览示例
+        if (PreviewSamples.Active
+            && AppUtils.GetCachedContent("daily_sentence", ignoreExpiry: true) is { ValueKind: JsonValueKind.Object } sample
+            && sample.TryGetProperty("sentence", out var sentence) && sentence.ValueKind == JsonValueKind.Object)
+        {
+            ApplyFromPack(new JsonObject
+            {
+                ["content"] = sentence.TryGetProperty("content", out var sc) ? sc.GetString() ?? "--" : "--",
+                ["note"] = sentence.TryGetProperty("note", out var sn) ? sn.GetString() ?? "" : "",
+            });
+            return;
+        }
         // 包优先 同游标不重绘
         if (DailyPack.Take("sentence") is { } take)
         {
@@ -198,14 +216,20 @@ public sealed class NativeDailySentenceWidget : WidgetCardBase
             return;
         }
         _netAt = AppUtils.PreciseNow();
-        JsonElement? data = null;
-        try
+        // 预览离线
+        JsonElement? data = PreviewSamples.Active
+            ? AppUtils.GetCachedContent("daily_sentence", ignoreExpiry: true)
+            : null;
+        if (data is null && !PreviewSamples.Active)
         {
-            data = await SentenceService.FetchDailySentenceAsync();
-        }
-        catch (Exception e)
-        {
-            Log.Warning($"[DSE] 在线获取失败 走缓存: {e.Message}");
+            try
+            {
+                data = await SentenceService.FetchDailySentenceAsync();
+            }
+            catch (Exception e)
+            {
+                Log.Warning($"[DSE] 在线获取失败 走缓存: {e.Message}");
+            }
         }
         if (data is null)
         {

@@ -130,7 +130,7 @@ public sealed class TimetablePreviewWidget : WidgetCardBase
     private void RefreshSchedule()
     {
         var schedule = TimetableScheduleProvider.GetTodaySchedule();
-        var now = AppUtils.PreciseNow();
+        var now = PreviewSamples.TimetableNow;
         UpdateHeader(schedule, now);
 
         // 重建签名
@@ -320,13 +320,13 @@ public sealed class TimetablePreviewWidget : WidgetCardBase
         border.Background = bg;
         border.CornerRadius = new CornerRadius(Math.Max(9, Config.ComponentCardRadius.Value - 2));
 
-        var ink = isPast ? new SolidColorBrush(p.Text, WidgetInk.DimOpacity) : CardInk.Fg(p);
+        var ink = isPast ? CardInk.Faint(p) : CardInk.Fg(p);
         subj.Foreground = ink;
         subj.FontSize = WidgetType.Body;
         subj.FontWeight = isCurrentRow ? WidgetWeight.Title : WidgetWeight.Emphasis;
-        time.Foreground = isPast ? new SolidColorBrush(p.Text, WidgetInk.DimOpacity) : CardInk.Muted(p);
+        time.Foreground = isPast ? CardInk.Faint(p) : CardInk.Muted(p);
         time.FontSize = WidgetType.Label;
-        idx.Foreground = isCurrentRow ? CardAccent.Brush() : new SolidColorBrush(p.Text, WidgetInk.DimOpacity);
+        idx.Foreground = isCurrentRow ? CardAccent.Brush() : CardInk.Faint(p);
         idx.FontSize = WidgetType.Micro;
         status.Background = isCurrentRow ? CardAccent.Brush() : new SolidColorBrush(p.Text, 0.12);
         bar.Foreground = CardAccent.Brush();
@@ -357,7 +357,7 @@ public sealed class TimetablePreviewWidget : WidgetCardBase
         {
             return;
         }
-        var now = TimeOnly.FromDateTime(AppUtils.PreciseNow());
+        var now = TimeOnly.FromDateTime(PreviewSamples.TimetableNow);
         var total = (et - st).TotalSeconds;
         if (total <= 0)
         {

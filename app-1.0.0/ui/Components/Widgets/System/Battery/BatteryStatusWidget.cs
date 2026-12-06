@@ -85,17 +85,25 @@ public sealed class BatteryStatusWidget : WidgetCardBase
         {
             Spacing = 3,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { _state, _detail },
+            Children = { _state },
         };
 
         var body = new Grid
         {
             ColumnDefinitions = ColumnDefinitions.Parse("Auto,*"),
+            RowDefinitions = RowDefinitions.Parse("*,Auto"),
             ColumnSpacing = WidgetSpace.Gap,
         };
         body.Children.Add(arcHost);
         Grid.SetColumn(info, 1);
         body.Children.Add(info);
+        // 剩余时长横跨整行 不再挤在 84px 环右侧
+        _detail.Margin = new Thickness(0, WidgetSpace.GapXs, 0, 0);
+        _detail.MaxLines = 1;
+        Grid.SetRow(_detail, 1);
+        Grid.SetColumn(_detail, 0);
+        Grid.SetColumnSpan(_detail, 2);
+        body.Children.Add(_detail);
 
         var root = new Grid
         {

@@ -83,48 +83,59 @@ internal static class CardTheme
 
     internal static readonly Color Danger = NativeTheme.Parse("#e5484d");
 
-    // 顶栏文字开关 字号驱动内距/圆角
-    internal static Border TagButton(string text, double fontSize, bool dark)
+    // 顶栏 chip
+    internal static Border TagButton(string text, double fontSize, Func<bool> dark)
     {
-        var pad = Math.Round(fontSize * 0.87);
-        return new Border
+        var label = new TextBlock
         {
-            Child = new TextBlock
-            {
-                Text = text,
-                FontSize = fontSize,
-                FontWeight = WidgetWeight.Title,
-                Foreground = new SolidColorBrush(T("sub", dark)),
-            },
-            Background = new SolidColorBrush(T("chip", dark)),
-            Padding = new Thickness(pad, 3, pad, 3),
-            CornerRadius = new CornerRadius(Math.Round(fontSize * 0.35)),
+            Text = text,
+            FontSize = fontSize,
+            FontWeight = WidgetWeight.Title,
+            Foreground = new SolidColorBrush(dark() ? Colors.White : Colors.Black),
+        };
+        var btn = new Border
+        {
+            Child = label,
+            Padding = new Thickness(10, 3, 10, 3),
+            CornerRadius = new CornerRadius(WidgetSpace.RadiusInner),
             Cursor = new Cursor(StandardCursorType.Hand),
             VerticalAlignment = VerticalAlignment.Center,
         };
+        var hot = false;
+        void Paint()
+        {
+            var a = NativeTheme.Accent();
+            btn.Background = new SolidColorBrush(hot ? Color.FromArgb(28, a.R, a.G, a.B) : T("chip", dark()));
+            label.Foreground = new SolidColorBrush(hot ? a : dark() ? Colors.White : Colors.Black);
+        }
+        btn.PointerEntered += (_, _) => { hot = true; Paint(); };
+        btn.PointerExited += (_, _) => { hot = false; Paint(); };
+        btn.ActualThemeVariantChanged += (_, _) => Paint();
+        Paint();
+        return btn;
     }
 
-    // 小号操作按钮(公告栏 ✎× 24x24 / 作业板 18x18)
-    internal static Border IconButton(string glyph, double size, bool danger, Func<bool> dark)
+    // 小图标按钮
+    internal static Border IconButton(string glyph, double size, bool danger, Func<bool> dark, bool iconFont = false)
     {
         var btn = new Border
         {
             Width = size,
             Height = size,
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(6),
             Cursor = new Cursor(StandardCursorType.Hand),
             Child = new TextBlock
             {
                 Text = glyph,
-                FontSize = size * 0.58,
+                FontFamily = iconFont ? AppIcons.Family : WidgetFonts.Ui,
+                FontSize = iconFont ? Math.Max(10, size * 0.55) : Math.Max(WidgetType.Micro, size * 0.58),
                 TextAlignment = TextAlignment.Center,
-                Foreground = new SolidColorBrush(T("sub", dark())),
+                Foreground = new SolidColorBrush(dark() ? Colors.White : Colors.Black),
             },
         };
-        var isDel = glyph == "×";
         btn.PointerEntered += (_, _) =>
         {
-            if (isDel && danger)
+            if (danger)
             {
                 btn.Background = new SolidColorBrush(Color.FromArgb(31, 229, 72, 77));
                 ((TextBlock)btn.Child!).Foreground = new SolidColorBrush(Danger);
@@ -139,6 +150,13 @@ internal static class CardTheme
         {
             btn.Background = null;
             ((TextBlock)btn.Child!).Foreground = new SolidColorBrush(T("sub", dark()));
+        };
+        btn.ActualThemeVariantChanged += (_, _) =>
+        {
+            if (btn.Child is TextBlock tb)
+            {
+                tb.Foreground = new SolidColorBrush(T("sub", dark()));
+            }
         };
         return btn;
     }

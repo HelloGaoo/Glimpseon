@@ -830,21 +830,21 @@
       "glass_desc": "真背景模糊 隔毛玻璃看壁紙",
       "instrument": "深空",
       "instrument_desc": "半透石墨 輕卡片 靠陰影浮起",
-      "paper": "作業本",
-      "paper_desc": "米白紙卡 墨色字",
-      "type": "只有字",
-      "type_desc": "無卡片 文字直壓壁紙",
-      "wire": "線框",
-      "wire_desc": "僅描邊 線框感",
-      "sticker": "貼紙",
-      "sticker_desc": "白卡黑字 硬邊貼紙"
+      "liquid_glass": "玻璃",
+      "liquid_glass_desc": "折射 色散 邊緣高光",
+      "acrylic": "亞克力",
+      "acrylic_desc": "即時模糊 柔和光感"
     },
     "global_tweak": "全域微調",
     "global_tweak_desc": "改一處，所有元件一起變",
-    "card_bg_color": "卡片背景色",
-    "card_bg_color_desc": "留空跟隨明暗主題",
-    "card_text_color": "文字顏色",
-    "card_text_color_desc": "留空跟隨明暗主題",
+    "glass_scrim": "玻璃底色",
+    "glass_scrim_desc": "給玻璃加一層淺色或深色底 提升文字可讀性",
+    "glass_scrim_auto": "自動",
+    "glass_scrim_light": "淺色",
+    "glass_scrim_dark": "深色",
+    "glass_scrim_off": "關閉",
+    "glass_scrim_strength": "底色強度",
+    "glass_scrim_strength_desc": "數值越大文字越清晰 玻璃越不透明",
     "card_shadow": "卡片陰影",
     "card_shadow_desc": "柔光投影",
     "shadow_soft": "柔和",
@@ -1066,6 +1066,8 @@
     "linkage": "課表聯動",
     "math": "計算機",
     "class_album": "班級相簿",
+    "class_album_empty": "暫無照片",
+    "class_album_hint": "拖入圖片到卡片",
     "sticky_note": "便籤",
     "homework": "作業",
     "timer": "計時",
@@ -1289,7 +1291,6 @@
     "config_target_time": "目標時間",
     "config_target_time_placeholder": "YYYY-MM-DD HH:MM",
     "config_event_name": "事件名稱",
-    "config_title_bg": "標題背景顏色",
     "config_school": "學校名稱",
     "config_class": "班級名稱",
     "config_count": "學生人數",
@@ -1382,7 +1383,17 @@
     "align_right": "靠右對齊",
     "config_size": "字號",
     "group_currency": "幣種",
-    "config_currencies": "目標幣種（逗號分隔）"
+    "config_currencies": "目標幣種（逗號分隔）",
+    "group_timer": "時長",
+    "config_focus_minutes": "專注時長",
+    "config_break_minutes": "休息時長",
+    "config_length": "密碼長度",
+    "config_symbols": "包含符號",
+    "group_password": "生成規則",
+    "group_network": "網路",
+    "config_host": "目標位址",
+    "config_host_hint": "IP 或網域",
+    "unit_min": " 分鐘"
   },
   "countdown": {
     "no_events": "暫無倒計時",
@@ -2086,5 +2097,66 @@
     "city_singapore": "新加坡",
     "city_seoul": "首爾",
     "city_dubai": "杜拜"
+  },
+  "year_progress": {
+    "title": "年度進度",
+    "elapsed": "已過 {done} / {total} 天"
+  },
+  "moon_phase": {
+    "title": "月相",
+    "new_moon": "新月",
+    "waxing_crescent": "娥眉月",
+    "first_quarter": "上弦月",
+    "waxing_gibbous": "盈凸月",
+    "full_moon": "滿月",
+    "waning_gibbous": "虧凸月",
+    "last_quarter": "下弦月",
+    "waning_crescent": "殘月",
+    "illumination": "照明 {percent}%"
+  },
+  "pomodoro": {
+    "title": "番茄鐘",
+    "focus": "專注",
+    "break": "短休息",
+    "long_break": "長休息",
+    "start": "開始",
+    "pause": "暫停",
+    "resume": "繼續",
+    "reset": "重設",
+    "round": "第 {n} 輪"
+  },
+  "todo": {
+    "title": "待辦清單",
+    "placeholder": "新增待辦 按 Enter 確認",
+    "empty": "暫無待辦",
+    "empty_hint": "在上方輸入內容新增",
+    "count": "{done} / {total}"
+  },
+  "password_gen": {
+    "title": "隨機密碼",
+    "with_symbols": "含符號",
+    "no_symbols": "僅字母數字",
+    "copy": "複製",
+    "refresh": "重新產生",
+    "copied": "已複製"
+  },
+  "random_picker": {
+    "title": "隨機點名",
+    "total": "共 {count} 人",
+    "start": "開始點名",
+    "rolling": "正在點名...",
+    "picked": "已選中",
+    "empty": "暫無名單",
+    "empty_hint": "在課表花名冊中新增學生",
+    "ready": "準備就緒"
+  },
+  "ping": {
+    "title": "網路延遲",
+    "avg": "平均 {value} ms",
+    "loss": "丟包 {percent}%",
+    "good": "良好",
+    "fair": "一般",
+    "poor": "較差",
+    "timeout": "逾時"
   }
 }

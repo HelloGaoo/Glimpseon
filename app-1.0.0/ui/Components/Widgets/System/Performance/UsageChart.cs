@@ -54,13 +54,17 @@ internal sealed class UsageChart : Control
     private const int Capacity = 60;
     private readonly List<double> _cpu = new();
     private readonly List<double> _ram = new();
+    private readonly List<double> _gpu = new();
+    private bool _gpuHasData;
 
     public Func<bool>? DarkProvider { get; set; }
 
-    public void Push(double cpu, double ram)
+    public void Push(double cpu, double ram, double gpu = 0)
     {
         _cpu.Add(Math.Clamp(cpu, 0, 100));
         _ram.Add(Math.Clamp(ram, 0, 100));
+        _gpu.Add(Math.Clamp(gpu, 0, 100));
+        _gpuHasData |= gpu > 0;
         if (_cpu.Count > Capacity)
         {
             _cpu.RemoveAt(0);
@@ -68,6 +72,10 @@ internal sealed class UsageChart : Control
         if (_ram.Count > Capacity)
         {
             _ram.RemoveAt(0);
+        }
+        if (_gpu.Count > Capacity)
+        {
+            _gpu.RemoveAt(0);
         }
         InvalidateVisual();
     }
@@ -136,6 +144,16 @@ internal sealed class UsageChart : Control
             DashStyle = new DashStyle(new double[] { 3, 3 }, 0),
             LineJoin = PenLineJoin.Round,
         }, Polyline(n, X, Y, _ram));
+
+        // GPU 点线
+        if (_gpuHasData && _gpu.Count == n)
+        {
+            ctx.DrawGeometry(null, new Pen(new SolidColorBrush(p.Text, 0.55), 1.1)
+            {
+                DashStyle = new DashStyle(new double[] { 1, 3 }, 0),
+                LineJoin = PenLineJoin.Round,
+            }, Polyline(n, X, Y, _gpu));
+        }
 
         // 末端点 提示当前值
         ctx.DrawEllipse(new SolidColorBrush(accent), null, new Point(X(n - 1), Y(Smoothed(_cpu, n - 1))), 2.4, 2.4);

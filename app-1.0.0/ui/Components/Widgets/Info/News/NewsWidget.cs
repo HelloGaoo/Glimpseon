@@ -31,7 +31,6 @@ using System.IO;
 using Avalonia.Media.Imaging;
 using IOPath = System.IO.Path;
 using Avalonia.Controls.Shapes;
-using System.Text.RegularExpressions;
 using Avalonia.Animation;
 using Avalonia.Threading;
 using Glimpseon.Core.Services;
@@ -49,15 +48,15 @@ using Avalonia.VisualTree;
 namespace Glimpseon.UI;
 
 // 新闻热榜
-// 规格: 360x220 边距16 间距6 头部SVG logo高30 + 4条富文本(序号12px/标题15px) 点击开链接 5min刷新+过期缓存
 
 public sealed class NewsWidget : WidgetCardBase
 {
     private const int ItemCount = 4;
+    private static readonly Dictionary<string, (Bitmap Bitmap, double Ratio)> LogoBitmaps = new();
 
     private readonly TextBlock[] _itemLabels = new TextBlock[ItemCount];
     private readonly string[] _urls = new string[ItemCount];
-    private readonly Avalonia.Svg.Skia.Svg _logo;
+    private readonly ContentControl _logoHost = new();
     private readonly string _source;
     private readonly string _iconKey;
 
@@ -68,8 +67,6 @@ public sealed class NewsWidget : WidgetCardBase
             : source == "tenxunwang" ? "tencent"
             : source; // baidu/weibo/jinritoutiao
 
-        _logo = MakeLogo(30);
-
         // 原版 addWidget(widget, 1) 每条 stretch 均分 顶部 header 后 4 条等高
         var grid = new Grid
         {
@@ -78,7 +75,8 @@ public sealed class NewsWidget : WidgetCardBase
             RowSpacing = WidgetSpace.GapSm,
         };
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0 };
-        header.Children.Add(_logo);
+        header.Children.Add(_logoHost);
+        ActualThemeVariantChanged += (_, _) => ApplyLogoTheme();
         Grid.SetRow(header, 0);
         grid.Children.Add(header);
         for (var i = 0; i < ItemCount; i++)
@@ -110,31 +108,65 @@ public sealed class NewsWidget : WidgetCardBase
         {
             timer.Start();
         }
+        ApplyLogoTheme();
         RefreshNews();
     }
 
-    private Avalonia.Svg.Skia.Svg MakeLogo(double height)
+    private void ApplyLogoTheme()
     {
+        if (string.IsNullOrEmpty(_iconKey))
+        {
+            return;
+        }
+        _logoHost.Content = BuildLogo(30, CardIsDark);
+    }
+
+    private Control BuildLogo(double height, bool dark)
+    {
+        var basePath = Paths.GetResourcePath(System.IO.Path.Combine("Assets", "icons", "news", _iconKey));
+        // 深色用浅字标
+        var lightPath = basePath + "_light.png";
+        var pngPath = dark && File.Exists(lightPath) ? lightPath : basePath + ".png";
+        if (TryLoadLogo(pngPath) is not { } logo)
+        {
+            return new Border { Height = height };
+        }
+        return new Image
+        {
+            Source = logo.Bitmap,
+            Height = height,
+            Width = Math.Round(height * logo.Ratio, 1),
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+    }
+
+
+    private static (Bitmap Bitmap, double Ratio)? TryLoadLogo(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+        if (LogoBitmaps.TryGetValue(path, out var hit))
+        {
+            return hit;
+        }
         try
         {
-            var path = Paths.GetResourcePath(System.IO.Path.Combine("Assets", "icons", "news", _iconKey + ".svg"));
-            if (File.Exists(path))
-            {
-                return new Avalonia.Svg.Skia.Svg(new Uri(path))
-                {
-                    Height = height,
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    SvgSource = Avalonia.Svg.Skia.SvgSource.Load(path, null),
-                };
-            }
+            var bitmap = new Bitmap(path);
+            var ratio = bitmap.PixelSize.Height > 0
+                ? bitmap.PixelSize.Width / (double)bitmap.PixelSize.Height
+                : 3.0;
+            var entry = (bitmap, ratio);
+            LogoBitmaps[path] = entry;
+            return entry;
         }
         catch (Exception e)
         {
-
-            Log.Debug($"[SW] 图标缺失留空: {e.Message}");
-            // 图标缺失留空
+            Log.Debug($"[SW] 图标解码失败: {e.Message}");
+            return null;
         }
-        return new Avalonia.Svg.Skia.Svg(new Uri("file:///nonexistent.svg")) { Height = 0 };
     }
 
     private async void RefreshNews()
@@ -213,6 +245,12 @@ public sealed class NewsWidget : WidgetCardBase
         label.LineHeight = WidgetType.LineHeight(WidgetType.Body);
         label.MaxLines = 2;
         label.TextTrimming = TextTrimming.CharacterEllipsis;
+    }
+
+    protected override void ApplyCardStyle()
+    {
+        base.ApplyCardStyle();
+        ApplyLogoTheme();
     }
 
     private void OpenNews(int index)

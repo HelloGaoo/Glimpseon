@@ -59,23 +59,23 @@ public sealed class NativeDailyWordWidget : WidgetCardBase
 
     private static Color T(string key, bool dark) => dark ? key switch
     {
-        "word1" => NativeTheme.Parse("#f5f5f5"),
+        "word1" => Colors.White,
         "word2" => NativeTheme.Parse("#9dbdae"),
-        "zh" => NativeTheme.Rgba(255, 255, 255, 0.85),
-        "zh_sub" => NativeTheme.Rgba(255, 255, 255, 0.62),
-        "ex_en" => NativeTheme.Parse("#e8e8e8"),
-        "date_c" => NativeTheme.Rgba(255, 255, 255, 0.45),
-        "sep" => NativeTheme.Rgba(255, 255, 255, 0.25),
+        "zh" => Colors.White,
+        "zh_sub" => NativeTheme.Rgba(255, 255, 255, 0.80),
+        "ex_en" => Colors.White,
+        "date_c" => NativeTheme.Rgba(255, 255, 255, 0.70),
+        "sep" => NativeTheme.Rgba(255, 255, 255, 0.35),
         _ => Colors.White,
     } : key switch
     {
-        "word1" => NativeTheme.Parse("#1f2937"),
+        "word1" => Colors.Black,
         "word2" => NativeTheme.Parse("#4f7a6b"),
-        "zh" => NativeTheme.Rgba(40, 40, 40, 0.88),
-        "zh_sub" => NativeTheme.Rgba(40, 40, 40, 0.65),
-        "ex_en" => NativeTheme.Parse("#2d3a33"),
-        "date_c" => NativeTheme.Rgba(60, 60, 60, 0.5),
-        "sep" => NativeTheme.Rgba(0, 0, 0, 0.22),
+        "zh" => Colors.Black,
+        "zh_sub" => NativeTheme.Rgba(0, 0, 0, 0.80),
+        "ex_en" => Colors.Black,
+        "date_c" => NativeTheme.Rgba(0, 0, 0, 0.70),
+        "sep" => NativeTheme.Rgba(0, 0, 0, 0.30),
         _ => Colors.Black,
     };
 
@@ -100,6 +100,7 @@ public sealed class NativeDailyWordWidget : WidgetCardBase
     {
         BuildLayout();
         ActualThemeVariantChanged += (_, _) => Apply(_lastWord, _lastPhonetic, _lastTrans, _lastExText, _lastExTrans, _lastDate);
+        SizeChanged += (_, _) => FitWord();
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
         timer.Tick += (_, _) => _ = RefreshAsync();
         if (!PreviewSamples.Active)
@@ -184,10 +185,15 @@ public sealed class NativeDailyWordWidget : WidgetCardBase
         _exEn.FontSize = WidgetType.Headline;
         _exEn.LineHeight = WidgetType.LineHeight(WidgetType.Headline);
         _exEn.TextWrapping = TextWrapping.Wrap;
+        // 例句截断
+        _exEn.MaxLines = 2;
+        _exEn.TextTrimming = TextTrimming.CharacterEllipsis;
         _exZh.Margin = new Thickness(0, WidgetSpace.GapXs, 0, 0);
         _exZh.FontSize = WidgetType.Body;
         _exZh.LineHeight = WidgetType.LineHeight(WidgetType.Body);
         _exZh.TextWrapping = TextWrapping.Wrap;
+        _exZh.MaxLines = 1;
+        _exZh.TextTrimming = TextTrimming.CharacterEllipsis;
         _example.Margin = new Thickness(0, 12, 0, 0);
         _example.Children.Add(_exEn);
         _example.Children.Add(_exZh);
@@ -198,7 +204,8 @@ public sealed class NativeDailyWordWidget : WidgetCardBase
         content.Children.Add(_sep);
         content.Children.Add(_example);
 
-        var pad = new Border { Padding = new Thickness(24, 16, 24, 16), Child = content };
+        // 顶部留白
+        var pad = new Border { Padding = new Thickness(24, 28, 24, 16), Child = content };
 
         var root = new Grid();
         root.Children.Add(pad);
@@ -221,6 +228,28 @@ public sealed class NativeDailyWordWidget : WidgetCardBase
 
     private async System.Threading.Tasks.Task RefreshAsync()
     {
+        // 预览示例
+        if (PreviewSamples.Active
+            && AppUtils.GetCachedContent("daily_word", ignoreExpiry: true) is { ValueKind: JsonValueKind.Object } sample
+            && sample.TryGetProperty("word", out var sampleWord) && sampleWord.ValueKind == JsonValueKind.Object)
+        {
+            var example = sampleWord.TryGetProperty("examples", out var examples)
+                          && examples.ValueKind == JsonValueKind.Array && examples.GetArrayLength() > 0
+                          && examples[0] is { ValueKind: JsonValueKind.Object } first
+                ? first
+                : default;
+            ApplyFromPack(new JsonObject
+            {
+                ["word"] = sampleWord.TryGetProperty("word", out var sw) ? sw.GetString() ?? "--" : "--",
+                ["phonetic"] = sampleWord.TryGetProperty("phonetic", out var sp) ? sp.GetString() ?? "" : "",
+                ["translation"] = sampleWord.TryGetProperty("translation", out var st) ? st.GetString() ?? "" : "",
+                ["example"] = example.ValueKind == JsonValueKind.Object && example.TryGetProperty("text", out var et)
+                    ? et.GetString() ?? "" : "",
+                ["example_trans"] = example.ValueKind == JsonValueKind.Object && example.TryGetProperty("translation", out var etr)
+                    ? etr.GetString() ?? "" : "",
+            });
+            return;
+        }
         if (DailyPack.Take("word") is { } take)
         {
             if (take.Cursor != _packCursor)
@@ -235,14 +264,20 @@ public sealed class NativeDailyWordWidget : WidgetCardBase
             return;
         }
         _netAt = AppUtils.PreciseNow();
-        JsonElement? data = null;
-        try
+        // 预览离线
+        JsonElement? data = PreviewSamples.Active
+            ? AppUtils.GetCachedContent("daily_word", ignoreExpiry: true)
+            : null;
+        if (data is null && !PreviewSamples.Active)
         {
-            data = await WordService.FetchDailyWordAsync();
-        }
-        catch (Exception e)
-        {
-            Log.Warning($"[DWD] 在线获取失败 走缓存: {e.Message}");
+            try
+            {
+                data = await WordService.FetchDailyWordAsync();
+            }
+            catch (Exception e)
+            {
+                Log.Warning($"[DWD] 在线获取失败 走缓存: {e.Message}");
+            }
         }
         // 原版: 接口无数据用过期缓存
         if (data is null)
@@ -357,6 +392,43 @@ public sealed class NativeDailyWordWidget : WidgetCardBase
         _exEn.Foreground = new SolidColorBrush(T("ex_en", dark));
         _exZh.Foreground = new SolidColorBrush(T("zh_sub", dark));
         _sep.Stroke = new SolidColorBrush(T("sep", dark));
+        FitWord();
         InvalidateVisual();
+    }
+
+    // 音标防裁
+    private void FitWord()
+    {
+        var width = Bounds.Width > 1 ? Bounds.Width : 400;
+        var available = Math.Max(160, width - 48);
+        var chipWidth = 0d;
+        if (_phoneticChip.IsVisible && _phoneticText.Text is { Length: > 0 } phonetic)
+        {
+            chipWidth = Measure(phonetic, WidgetType.Title, WidgetFonts.Ui, FontWeight.Normal) + 22 + 12;
+        }
+        var target = Math.Max(96, available - chipWidth);
+        var serif = new FontFamily(NativeTheme.SerifFont);
+        var size = 40d;
+        while (size > 22 && Measure(_word.Text, size, serif, WidgetWeight.Display) > target)
+        {
+            size -= 1;
+        }
+        _word.FontSize = size;
+    }
+
+    private static double Measure(string text, double size, FontFamily family, FontWeight weight)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return 0;
+        }
+        var formatted = new FormattedText(
+            text,
+            CultureInfo.CurrentCulture,
+            FlowDirection.LeftToRight,
+            new Typeface(family, FontStyle.Normal, weight),
+            size,
+            Brushes.Black);
+        return formatted.WidthIncludingTrailingWhitespace;
     }
 }

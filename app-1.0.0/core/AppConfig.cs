@@ -521,17 +521,20 @@ public static class Config
     public static readonly ConfigItem<int> GridShortSideCells = new("Grid", "ShortSideCells", 6, min: 6, max: 96);
     public static readonly ConfigItem<int> GridInsetPercent = new("Grid", "InsetPercent", 5, min: 0, max: 30);
 
-    public static readonly ConfigItem<int> ComponentCardOpacity = new("Grid", "ComponentCardOpacity", 55, min: 0, max: 100);
+    public static readonly ConfigItem<int> ComponentCardOpacity = new("Grid", "ComponentCardOpacity", 84, min: 0, max: 100);
     public static readonly ConfigItem<int> ComponentCardRadius = new("Grid", "ComponentCardRadius", 16, min: 0, max: 29);
 
-    // 全局外观: 空串 = 跟随主题明暗
-    public static readonly ConfigItem<string> ComponentCardColor = new("Grid", "ComponentCardColor", "");
-    public static readonly ConfigItem<string> ComponentTextColor = new("Grid", "ComponentTextColor", "");
     public static readonly ConfigItem<int> ComponentCardShadow = new("Grid", "ComponentCardShadow", 1, min: 0, max: 2);
-    // 毛玻璃半径 0=纯色 越大越糊
+    // 毛玻璃强度 0=纯色
     public static readonly ConfigItem<int> ComponentCardBlur = new("Grid", "ComponentCardBlur", 0, min: 0, max: 40);
     // 卡片描边 0=无 1=细 2=强 3=强调色发光 4=双框
     public static readonly ConfigItem<int> ComponentCardBorder = new("Grid", "ComponentCardBorder", 1, min: 0, max: 4);
+    // 卡片材质 0=经典 1=玻璃 2=亚克力 仅作用于首页组件
+    public static readonly ConfigItem<int> ComponentCardMaterial = new("Grid", "ComponentCardMaterial", 0, min: 0, max: 2);
+    // 玻璃底色 0=自动 1=浅色 2=深色 3=关闭
+    public static readonly ConfigItem<int> GlassScrimMode = new("Grid", "GlassScrimMode", 0, min: 0, max: 3);
+    // 底色强度
+    public static readonly ConfigItem<int> GlassScrimStrength = new("Grid", "GlassScrimStrength", 24, min: 0, max: 60);
 
     // Download
     public static readonly ConfigItem<string> DownloadSource = new("Download", "Source", "edgeone",

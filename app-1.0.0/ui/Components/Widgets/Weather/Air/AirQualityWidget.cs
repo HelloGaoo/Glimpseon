@@ -99,7 +99,8 @@ public sealed class AirQualityWidget : WidgetCardBase
 
         var root = new Grid
         {
-            Margin = new Thickness(10),
+            // 底部多留 4px 给星期标签 不再被卡片圆角切掉
+            Margin = new Thickness(10, 10, 10, 14),
             RowDefinitions = RowDefinitions.Parse("Auto,*"),
             RowSpacing = WidgetSpace.GapXs,
         };
@@ -150,7 +151,7 @@ public sealed class AirQualityWidget : WidgetCardBase
             };
             var label = new TextBlock
             {
-                FontSize = 9.5,
+                FontSize = WidgetType.Micro,
                 FontWeight = WidgetWeight.Body,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
@@ -209,7 +210,8 @@ public sealed class AirQualityWidget : WidgetCardBase
         {
             return;
         }
-        var barArea = Math.Max(4, h - 9.5 * WidgetType.TightLineHeight - WidgetSpace.GapXs);
+        // 预留 Micro 行高 + 上边距 柱体不再压住星期
+        var barArea = Math.Max(4, h - WidgetType.LineHeight(WidgetType.Micro) - WidgetSpace.GapXs);
         var max = Math.Max(1, _values.Take(7).Max());
         var barWidth = Math.Clamp(w / 7 * 0.30, 4, 8);
         for (var i = 0; i < 7 && i < _values.Count; i++)
@@ -227,7 +229,7 @@ public sealed class AirQualityWidget : WidgetCardBase
         _empty.Foreground = CardInk.Muted(p);
         foreach (var label in _barLabels)
         {
-            label.Foreground = CardInk.Faint(p);
+            label.Foreground = CardInk.Muted(p);
         }
         UpdateColors();
     }

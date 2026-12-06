@@ -74,6 +74,29 @@ public partial class SettingsWindow : GlimpseonWindow
         _navFrame = new FAFrame { IsNavigationStackEnabled = false, NavigationPageFactory = PassThroughNavigationPageFactory.Instance };
         Nav.Content = _navFrame;
         _navFrame.Loaded += (_, _) => Nav.SelectedItem = NavGeneral;
+        ActualThemeVariantChanged += OnSettingsThemeChanged;
+    }
+
+    // 主题切换重建预设
+    private bool _appearanceRebuildQueued;
+    private void OnSettingsThemeChanged(object? sender, EventArgs e)
+    {
+        if (_currentTag != "appearance" || _appearanceRebuildQueued || _navFrame is not { IsLoaded: true })
+        {
+            return;
+        }
+        _appearanceRebuildQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _appearanceRebuildQueued = false;
+            if (_currentTag != "appearance" || _navFrame is not { IsLoaded: true })
+            {
+                return;
+            }
+            var page = Page(Tr("settings.appearance"), BuildAppearancePage());
+            _pages["appearance"] = page;
+            _navFrame.NavigateFromObject(page, new FAFrameNavigationOptions());
+        }, DispatcherPriority.Background);
     }
 
     // 导航
@@ -272,13 +295,30 @@ public partial class SettingsWindow : GlimpseonWindow
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        picker.ColorChanged += (_, e) => item.Value = ToHex(e.NewColor);
+        // 回写防重入
+        var syncing = false;
+        picker.ColorChanged += (_, e) =>
+        {
+            if (!syncing)
+            {
+                item.Value = ToHex(e.NewColor);
+            }
+        };
         item.ValueChanged += v => Dispatcher.UIThread.Post(() =>
         {
             var c = ParseColor(v);
-            if (picker.Color != c)
+            if (picker.Color == c)
+            {
+                return;
+            }
+            syncing = true;
+            try
             {
                 picker.Color = c;
+            }
+            finally
+            {
+                syncing = false;
             }
         });
         return Card(hexIcon, header, description, picker);
@@ -408,6 +448,9 @@ public partial class SettingsWindow : GlimpseonWindow
     private static Control Page(string title, Control content)
     {
         var scroll = new ScrollViewer { Content = content };
+        // 进页回到顶部
+        scroll.AttachedToVisualTree += (_, _) =>
+            Dispatcher.UIThread.Post(() => scroll.Offset = default, DispatcherPriority.Background);
         Grid.SetRow(scroll, 1);
         return new Grid
         {
@@ -722,24 +765,20 @@ public partial class SettingsWindow : GlimpseonWindow
 
     // 外观
 
-    /// <summary>卡片外观预设 一次套用整组</summary>
-    private sealed record SkinPreset(string NameKey, string DescKey, string Bg, int Opacity, string Text, int Radius, int Shadow, int Blur, int Border);
+    /// <summary>卡片外观预设</summary>
+    private sealed record SkinPreset(string NameKey, string DescKey, int Opacity, int Radius, int Shadow, int Blur, int Border, int Material = 0);
 
     private static readonly SkinPreset[] Skins =
     {
-        // 每套一种材质
-        // 壁纸模糊底图
-        new("settings.skin.glass", "settings.skin.glass_desc", "#101216", 100, "#E8ECEF", 20, 1, 20, 1),
-        // 深空 半透石墨玻璃
-        new("settings.skin.instrument", "settings.skin.instrument_desc", "#101216", 74, "#E8ECEF", 22, 1, 0, 1),
-        // 纸感 米白纸卡
-        new("settings.skin.paper", "settings.skin.paper_desc", "#F7F3EA", 92, "#1F1C18", 18, 1, 0, 1),
-        // 线框 仅描边
-        new("settings.skin.wire", "settings.skin.wire_desc", "#FFFFFF", 5, "#F2F2F2", 16, 0, 0, 2),
-        // 贴纸 白卡黑字
-        new("settings.skin.sticker", "settings.skin.sticker_desc", "#FFFFFF", 100, "#111111", 5, 2, 0, 1),
-        // 极简 无卡片
-        new("settings.skin.type", "settings.skin.type_desc", "#000000", 0, "#F2F2F2", 0, 0, 0, 0),
+        // 每套一材质
+        // 磨砂
+        new("settings.skin.glass", "settings.skin.glass_desc", 100, 20, 1, 20, 1),
+        // 深空
+        new("settings.skin.instrument", "settings.skin.instrument_desc", 74, 22, 1, 0, 1),
+        // 玻璃
+        new("settings.skin.liquid_glass", "settings.skin.liquid_glass_desc", 55, 20, 1, 0, 1, 1),
+        // 亚克力
+        new("settings.skin.acrylic", "settings.skin.acrylic_desc", 55, 20, 1, 0, 1, 2),
     };
 
     private Control BuildAppearancePage()
@@ -763,10 +802,40 @@ public partial class SettingsWindow : GlimpseonWindow
         stack.Children.Add(SectionHeader(AppIcons.Page, Tr("settings.card_group")));
         stack.Children.Add(CardSpin(FASymbol.Crop, Tr("settings.grid.component_card_radius"), Tr("settings.grid.component_card_radius_desc"), Config.ComponentCardRadius, 0, 29));
         stack.Children.Add(CardSpin("E793", Tr("settings.grid.component_card_opacity"), Tr("settings.grid.component_card_opacity_desc"), Config.ComponentCardOpacity, 0, 100));
-        stack.Children.Add(CardColor("E790", Tr("settings.card_bg_color"), Tr("settings.card_bg_color_desc"), Config.ComponentCardColor));
-        stack.Children.Add(CardColor("E8C1", Tr("settings.card_text_color"), Tr("settings.card_text_color_desc"), Config.ComponentTextColor));
+
+        // 按材质显隐玻璃项
+        var blurCard = CardSpin(FASymbol.View, Tr("settings.card_blur"), Tr("settings.card_blur_desc"), Config.ComponentCardBlur, 0, 40);
+        var scrimCard = CardCombo("E8EC", Tr("settings.glass_scrim"), Tr("settings.glass_scrim_desc"), Config.GlassScrimMode,
+            new (string, int)[]
+            {
+                (Tr("settings.glass_scrim_auto"), 0),
+                (Tr("settings.glass_scrim_light"), 1),
+                (Tr("settings.glass_scrim_dark"), 2),
+                (Tr("settings.glass_scrim_off"), 3),
+            });
+        var strengthCard = CardSpin("E8D2", Tr("settings.glass_scrim_strength"), Tr("settings.glass_scrim_strength_desc"), Config.GlassScrimStrength, 0, 60);
+        void SyncGlass()
+        {
+            var material = Math.Clamp(Config.ComponentCardMaterial.Value, 0, 2);
+            blurCard.IsVisible = material == 0;
+            scrimCard.IsVisible = material > 0;
+            strengthCard.IsVisible = material > 0 && Config.GlassScrimMode.Value != 3;
+        }
+        void OnMaterialChanged(int _) => Dispatcher.UIThread.Post(SyncGlass);
+        void OnScrimChanged(int _) => Dispatcher.UIThread.Post(SyncGlass);
+        Config.ComponentCardMaterial.ValueChanged += OnMaterialChanged;
+        Config.GlassScrimMode.ValueChanged += OnScrimChanged;
+        stack.DetachedFromVisualTree += (_, _) =>
+        {
+            Config.ComponentCardMaterial.ValueChanged -= OnMaterialChanged;
+            Config.GlassScrimMode.ValueChanged -= OnScrimChanged;
+        };
+        SyncGlass();
+        stack.Children.Add(blurCard);
+        stack.Children.Add(scrimCard);
+        stack.Children.Add(strengthCard);
+
         stack.Children.Add(Fold(Tr("settings.fold_detail"),
-            CardSpin(FASymbol.View, Tr("settings.card_blur"), Tr("settings.card_blur_desc"), Config.ComponentCardBlur, 0, 40),
             CardCombo("E794", Tr("settings.card_shadow"), Tr("settings.card_shadow_desc"), Config.ComponentCardShadow,
                 new (string, int)[]
                 {
@@ -839,10 +908,21 @@ public partial class SettingsWindow : GlimpseonWindow
         previewRow.Children.Add(cardItem);
         panel.Children.Add(previewRow);
 
-        Config.GridShortSideCells.ValueChanged += v => Dispatcher.UIThread.Post(() => gridPreview.ShortSideCells = v);
-        Config.GridInsetPercent.ValueChanged += v => Dispatcher.UIThread.Post(() => gridPreview.InsetPercent = v);
-        Config.ComponentCardRadius.ValueChanged += v => Dispatcher.UIThread.Post(() => radiusPreview.CardRadius = v);
-        Config.ComponentCardOpacity.ValueChanged += v => Dispatcher.UIThread.Post(() => radiusPreview.CardOpacity = v);
+        void OnCells(int v) => Dispatcher.UIThread.Post(() => gridPreview.ShortSideCells = v);
+        void OnInset(int v) => Dispatcher.UIThread.Post(() => gridPreview.InsetPercent = v);
+        void OnRadius(int v) => Dispatcher.UIThread.Post(() => radiusPreview.CardRadius = v);
+        void OnOpacity(int v) => Dispatcher.UIThread.Post(() => radiusPreview.CardOpacity = v);
+        Config.GridShortSideCells.ValueChanged += OnCells;
+        Config.GridInsetPercent.ValueChanged += OnInset;
+        Config.ComponentCardRadius.ValueChanged += OnRadius;
+        Config.ComponentCardOpacity.ValueChanged += OnOpacity;
+        panel.DetachedFromVisualTree += (_, _) =>
+        {
+            Config.GridShortSideCells.ValueChanged -= OnCells;
+            Config.GridInsetPercent.ValueChanged -= OnInset;
+            Config.ComponentCardRadius.ValueChanged -= OnRadius;
+            Config.ComponentCardOpacity.ValueChanged -= OnOpacity;
+        };
 
         panel.Children.Add(Fold(Tr("settings.fold_advanced"),
             CardSpin(FASymbol.ViewAll, Tr("settings.grid.short_side_cells"), Tr("settings.grid.short_side_cells_desc"), Config.GridShortSideCells, 6, 96),
@@ -865,12 +945,17 @@ public partial class SettingsWindow : GlimpseonWindow
             grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
         }
         var accent = ParseColor(Config.ThemeColor.Value);
+        var lightMode = !ThemeSense.IsDark(this);
+        var darkInk = Color.FromRgb(26, 28, 32);
+        var lightInk = Color.FromRgb(232, 236, 239);
         var hosts = new Border[Skins.Length];
         var checks = new Border[Skins.Length];
         for (var i = 0; i < Skins.Length; i++)
         {
             var skin = Skins[i];
-            var fg = ParseColor(skin.Text);
+            // 预览字色跟随卡面
+            var lightCard = skin.Material > 0 ? lightMode : skin.Blur <= 0 && lightMode;
+            var previewFg = lightCard ? darkInk : lightInk;
 
             // 迷你卡样例
             var topRow = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("Auto,*,Auto") };
@@ -886,7 +971,7 @@ public partial class SettingsWindow : GlimpseonWindow
             {
                 Text = Tr("settings.skin.preview"),
                 FontSize = 9,
-                Foreground = new SolidColorBrush(fg, 0.5),
+                Foreground = new SolidColorBrush(previewFg, 0.5),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(6, 0, 0, 0),
             };
@@ -899,7 +984,7 @@ public partial class SettingsWindow : GlimpseonWindow
                 FontSize = 28,
                 FontWeight = FontWeight.SemiBold,
                 LetterSpacing = -0.8,
-                Foreground = new SolidColorBrush(fg),
+                Foreground = new SolidColorBrush(previewFg),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 2, 0, 0),
             };
@@ -923,7 +1008,7 @@ public partial class SettingsWindow : GlimpseonWindow
             {
                 Text = Tr("settings.skin.preview_date"),
                 FontSize = 9.5,
-                Foreground = new SolidColorBrush(fg, 0.55),
+                Foreground = new SolidColorBrush(previewFg, 0.55),
                 VerticalAlignment = VerticalAlignment.Center,
             });
             Grid.SetRow(foot, 2);
@@ -939,15 +1024,15 @@ public partial class SettingsWindow : GlimpseonWindow
             {
                 Height = 104,
                 CornerRadius = new CornerRadius(Math.Clamp(skin.Radius * 0.8, 2, 24)),
-                Background = PreviewSurface(skin),
+                Background = PreviewSurface(skin, lightMode),
                 // 描边强度
                 BorderThickness = new Thickness(skin.Border switch { 0 => 0, 2 => 1.6, 3 => 1.4, _ => 1 }),
                 BorderBrush = skin.Border switch
                 {
                     3 => new SolidColorBrush(accent, 0.90),
-                    4 => new SolidColorBrush(fg, 0.36),
-                    2 => new SolidColorBrush(fg, 0.55),
-                    1 => new SolidColorBrush(fg, 0.14),
+                    4 => new SolidColorBrush(previewFg, 0.36),
+                    2 => new SolidColorBrush(previewFg, 0.55),
+                    1 => new SolidColorBrush(previewFg, 0.14),
                     _ => new SolidColorBrush(Colors.Transparent),
                 },
                 BoxShadow = skin.Border switch
@@ -1009,7 +1094,7 @@ public partial class SettingsWindow : GlimpseonWindow
                 var outlineRadius = Math.Clamp(skin.Radius * 0.8, 4, 16);
                 previewHost.Children.Add(new Rectangle
                 {
-                    Stroke = new SolidColorBrush(fg, 0.32),
+                    Stroke = new SolidColorBrush(previewFg, 0.32),
                     StrokeThickness = 1,
                     StrokeDashArray = new Avalonia.Collections.AvaloniaList<double> { 3, 3 },
                     RadiusX = outlineRadius,
@@ -1037,7 +1122,7 @@ public partial class SettingsWindow : GlimpseonWindow
                 Padding = new Thickness(8),
                 CornerRadius = new CornerRadius(12),
                 BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(fg, 0.12),
+                BorderBrush = new SolidColorBrush(previewFg, 0.12),
                 Background = Brushes.Transparent,
                 Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
                 Child = new StackPanel
@@ -1057,15 +1142,21 @@ public partial class SettingsWindow : GlimpseonWindow
             host.PointerExited += (_, _) => host.Background = Brushes.Transparent;
             host.PointerReleased += (_, _) =>
             {
-                Config.ComponentCardColor.Value = skin.Bg;
+                // 清除单卡覆盖
+                if (Owner is MainWindow main)
+                {
+                    main.HomeView.ComponentManager.ClearAppearanceOverrides();
+                }
+                Config.ComponentCardMaterial.Value = skin.Material;
                 Config.ComponentCardOpacity.Value = skin.Opacity;
-                Config.ComponentTextColor.Value = skin.Text;
                 Config.ComponentCardRadius.Value = skin.Radius;
                 Config.ComponentCardShadow.Value = skin.Shadow;
                 Config.ComponentCardBlur.Value = skin.Blur;
                 Config.ComponentCardBorder.Value = skin.Border;
+                // 复位可读性
+                Config.GlassScrimMode.Value = 0;
+                Config.GlassScrimStrength.Value = 24;
                 RefreshSkinMarks(hosts, checks);
-                RebuildWidgetsForSkin();
             };
             Grid.SetColumn(host, i % columns);
             Grid.SetRow(host, i / columns);
@@ -1075,17 +1166,8 @@ public partial class SettingsWindow : GlimpseonWindow
         return grid;
     }
 
-    // 换肤后重建组件
-    private void RebuildWidgetsForSkin()
-    {
-        if (Owner is MainWindow main)
-        {
-            Dispatcher.UIThread.Post(() => main.HomeView.ComponentManager.RebuildAllForAppearance());
-        }
-    }
-
     // 预览底色
-    private static IBrush PreviewSurface(SkinPreset skin)
+    private static IBrush PreviewSurface(SkinPreset skin, bool lightMode)
     {
         if (skin.Opacity <= 0)
         {
@@ -1093,14 +1175,21 @@ public partial class SettingsWindow : GlimpseonWindow
         }
         Color top;
         Color bottom;
-        if (skin.Blur > 0)
+        if (skin.Material > 0)
+        {
+            // 材质示意
+            top = lightMode ? Color.Parse("#F7F8FA") : Color.Parse("#7C8894");
+            bottom = lightMode ? Color.Parse("#C9D2DC") : Color.Parse("#1A222C");
+        }
+        else if (skin.Blur > 0)
         {
             top = Color.Parse("#4A5862");
             bottom = Color.Parse("#101820");
         }
         else
         {
-            var bg = ParseColor(skin.Bg);
+            // 主题卡面
+            var bg = lightMode ? Colors.White : Color.FromRgb(30, 30, 30);
             top = Common.ShiftColor(bg, 0.12);
             bottom = Common.ShiftColor(bg, -0.12);
         }
@@ -1123,19 +1212,19 @@ public partial class SettingsWindow : GlimpseonWindow
         var accent = ParseColor(Config.ThemeColor.Value);
         var luminance = (0.299 * accent.R + 0.587 * accent.G + 0.114 * accent.B) / 255.0;
         var onAccent = luminance > 0.62 ? Color.FromRgb(20, 20, 20) : Colors.White;
+        var edge = ThemeSense.IsDark(this) ? Colors.White : Colors.Black;
         for (var i = 0; i < hosts.Length; i++)
         {
             var s = Skins[i];
-            var active = Config.ComponentCardColor.Value == s.Bg
+            var active = Config.ComponentCardMaterial.Value == s.Material
                 && Config.ComponentCardOpacity.Value == s.Opacity
-                && Config.ComponentTextColor.Value == s.Text
                 && Config.ComponentCardRadius.Value == s.Radius
                 && Config.ComponentCardShadow.Value == s.Shadow
                 && Config.ComponentCardBlur.Value == s.Blur
                 && Config.ComponentCardBorder.Value == s.Border;
             hosts[i].BorderBrush = active
                 ? new SolidColorBrush(accent)
-                : new SolidColorBrush(ParseColor(s.Text), 0.12);
+                : new SolidColorBrush(edge, 0.12);
             checks[i].IsVisible = active;
             checks[i].Background = new SolidColorBrush(accent);
             ((TextBlock)checks[i].Child!).Foreground = new SolidColorBrush(onAccent);

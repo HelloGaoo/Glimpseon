@@ -1,4 +1,4 @@
-// Glimpseon
+﻿// Glimpseon
 // Copyright (C) 2026 HelloGaoo
 //
 // This program is free software: you can redistribute it and/or modify
@@ -15,8 +15,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 // 组件设计令牌 字号 字重 间距 字色 字体集合 单一出口
-// 规范对齐 FullWidget sdk/base.css: 14 基准 / 1.4 行高 / 12 次要 / 10.5 微字
-// 大数字统一 Light + 负字距 正文统一 Regular 标题统一 SemiBold
+// 字号下限 14
+// 字重规则
 using Avalonia.Media;
 using Avalonia.Media.Fonts;
 
@@ -45,9 +45,9 @@ public sealed class ClockFontCollection : EmbeddedFontCollection
 /// <summary>全组件字族 唯一来源</summary>
 public static class WidgetFonts
 {
-    /// <summary>正文字族 自带中文回退</summary>
+    /// <summary>正文字族</summary>
     public static readonly FontFamily Ui =
-        new("fonts:HarmonyOS#HarmonyOS Sans, Microsoft YaHei UI, Microsoft YaHei, Segoe UI");
+        new("fonts:HarmonyOS#HarmonyOS Sans, Microsoft YaHei UI, Yu Gothic UI, Microsoft YaHei, Segoe UI");
 
     /// <summary>数字字族 与正文同族 保留独立入口方便换等宽字体</summary>
     public static readonly FontFamily Num = Ui;
@@ -61,19 +61,19 @@ public static class WidgetFonts
 public static class WidgetType
 {
     /// <summary>内容头条 新闻标题 / 课表科目 / 单词例句</summary>
-    public const double Headline = 16;
+    public const double Headline = 21;
 
     /// <summary>卡片标题 / 主数值</summary>
-    public const double Title = 14;
+    public const double Title = 19;
 
     /// <summary>正文 / 常规数值</summary>
-    public const double Body = 13;
+    public const double Body = 17;
 
     /// <summary>次要说明 / 元信息</summary>
-    public const double Label = 12;
+    public const double Label = 15.5;
 
-    /// <summary>脚注 / 坐标 / 轴刻度</summary>
-    public const double Micro = 10.5;
+    /// <summary>最小字号</summary>
+    public const double Micro = 14;
 
     /// <summary>正文行高倍率</summary>
     public const double BodyLineHeight = 1.4;
@@ -104,7 +104,7 @@ public static class WidgetType
 public static class WidgetWeight
 {
     /// <summary>大数字 / 表盘</summary>
-    public const FontWeight Display = FontWeight.Light;
+    public const FontWeight Display = FontWeight.Normal;
 
     /// <summary>标题 / 强调</summary>
     public const FontWeight Title = FontWeight.SemiBold;
@@ -148,13 +148,13 @@ public static class WidgetSpace
 public static class WidgetInk
 {
     /// <summary>次要文字</summary>
-    public const double MutedOpacity = 0.62;
+    public const double MutedOpacity = 0.88;
 
-    /// <summary>脚注 / 轴刻度</summary>
-    public const double FaintOpacity = 0.30;
+    /// <summary>脚注 14</summary>
+    public const double FaintOpacity = 0.72;
 
     /// <summary>已过 / 禁用态</summary>
-    public const double DimOpacity = 0.45;
+    public const double DimOpacity = 0.55;
 
     public static SolidColorBrush Fg(Color ink) => new(ink);
 

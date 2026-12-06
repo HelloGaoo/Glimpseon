@@ -127,7 +127,10 @@ public sealed class PerformanceMonitorWidget : WidgetCardBase
         _gpuValue.Text = "24%";
         for (var i = 0; i < 40; i++)
         {
-            _chart.Push(34 + 10 * Math.Sin(i * 0.35) + i % 5, 58 + 6 * Math.Sin(i * 0.22));
+            _chart.Push(
+                34 + 10 * Math.Sin(i * 0.35) + i % 5,
+                58 + 6 * Math.Sin(i * 0.22),
+                22 + 6 * Math.Sin(i * 0.5 + 1));
         }
     }
 
@@ -158,7 +161,7 @@ public sealed class PerformanceMonitorWidget : WidgetCardBase
         var p = WidgetSurfacePalette.Resolve(CardIsDark);
         _cpuDot.Background = CardAccent.Brush();
         _ramDot.Background = new SolidColorBrush(p.Text, 0.45);
-        _gpuDot.Background = new SolidColorBrush(p.Text, 0.28);
+        _gpuDot.Background = new SolidColorBrush(p.Text, 0.55);
         _cpuLabel.Foreground = CardInk.Muted(p);
         _ramLabel.Foreground = CardInk.Muted(p);
         _gpuLabel.Foreground = CardInk.Muted(p);
@@ -181,7 +184,7 @@ public sealed class PerformanceMonitorWidget : WidgetCardBase
             var warn = CardInk.Warn().Color;
             _cpuDot.Background = hot ? new SolidColorBrush(warn) : CardAccent.Brush();
             _cpuValue.Foreground = hot ? new SolidColorBrush(warn) : CardInk.Fg(p);
-            _chart.Push(cpu, ram);
+            _chart.Push(cpu, ram, gpu);
         });
     }
 }

@@ -34,6 +34,12 @@ public sealed class ComponentConfigDialog
     private readonly List<ConfigField> _fields = new();
     private readonly StackPanel _basicHost = new() { Spacing = WidgetSpace.Pad, Margin = new Thickness(0, WidgetSpace.Gap, 0, 0) };
     private readonly StackPanel _advancedHost = new() { Spacing = WidgetSpace.Pad, Margin = new Thickness(0, WidgetSpace.Gap, 0, 0) };
+    private readonly bool _hadOpacity;
+    private readonly bool _hadRadius;
+    private readonly int _initialOpacity;
+    private readonly int _initialRadius;
+    private SliderField? _opacityField;
+    private SliderField? _radiusField;
 
     public Control Content { get; }
 
@@ -41,6 +47,10 @@ public sealed class ComponentConfigDialog
     {
         _config = config;
         _definitionKey = definitionKey;
+        _hadOpacity = config.ContainsKey("bg_opacity");
+        _hadRadius = config.ContainsKey("corner_radius");
+        _initialOpacity = IntOf(config, "bg_opacity", Config.ComponentCardOpacity.Value);
+        _initialRadius = IntOf(config, "corner_radius", Config.ComponentCardRadius.Value);
 
         var tabBasic = MakeTab("component_edit.config_basic");
         var tabAdvanced = MakeTab("component_edit.config_advanced");
@@ -50,6 +60,8 @@ public sealed class ComponentConfigDialog
 
         BuildPage(_basicHost, BasicDefs(_definitionKey));
         BuildPage(_advancedHost, AdvancedDefs(_definitionKey));
+        _opacityField = _fields.OfType<SliderField>().FirstOrDefault(f => f.KeyName == "bg_opacity");
+        _radiusField = _fields.OfType<SliderField>().FirstOrDefault(f => f.KeyName == "corner_radius");
 
         void Select(bool basic)
         {
@@ -201,7 +213,6 @@ public sealed class ComponentConfigDialog
                     new TextField("event_name", AppUtils.Tr("component_edit.config_event_name"), "", "", true),
                     new TextField("target_date", AppUtils.Tr("component_edit.config_target_date"), "",
                         "2026-12-31", true),
-                    new PlainColorField("title_bg_color", AppUtils.Tr("component_edit.config_title_bg"), "#F98E1B"),
                 }));
                 break;
             case "school_info_class_info":
@@ -289,6 +300,30 @@ public sealed class ComponentConfigDialog
                         AppUtils.Tr("component_edit.config_list_six_hint")),
                 }));
                 break;
+            case "study_pomodoro":
+            {
+                var minute = AppUtils.Tr("component_edit.unit_min");
+                groups.Add((AppUtils.Tr("component_edit.group_timer"), new List<ConfigField>
+                {
+                    new SliderField("focus_minutes", AppUtils.Tr("component_edit.config_focus_minutes"), 25, 1, 60, minute),
+                    new SliderField("break_minutes", AppUtils.Tr("component_edit.config_break_minutes"), 5, 1, 30, minute),
+                }));
+                break;
+            }
+            case "tools_password":
+                groups.Add((AppUtils.Tr("component_edit.group_password"), new List<ConfigField>
+                {
+                    new SliderField("length", AppUtils.Tr("component_edit.config_length"), 16, 8, 32, ""),
+                    new SwitchField("symbols", AppUtils.Tr("component_edit.config_symbols"), true),
+                }));
+                break;
+            case "system_ping":
+                groups.Add((AppUtils.Tr("component_edit.group_network"), new List<ConfigField>
+                {
+                    new TextField("host", AppUtils.Tr("component_edit.config_host"), "223.5.5.5",
+                        AppUtils.Tr("component_edit.config_host_hint")),
+                }));
+                break;
         }
         return groups;
     }
@@ -361,6 +396,30 @@ public sealed class ComponentConfigDialog
         {
             f.Save(_config);
         }
+        // 未改外观不落覆盖
+        if (!_hadOpacity && _opacityField is not null
+            && Math.Abs(_opacityField.CurrentValue - _initialOpacity) < 0.5)
+        {
+            _config.Remove("bg_opacity");
+        }
+        if (!_hadRadius && _radiusField is not null
+            && Math.Abs(_radiusField.CurrentValue - _initialRadius) < 0.5)
+        {
+            _config.Remove("corner_radius");
+        }
         Log.Debug($"[CFG] 配置已收集 键={string.Join(',', _config.Select(kv => kv.Key))}");
+    }
+
+    private static int IntOf(JsonObject o, string key, int fallback)
+    {
+        if (!o.TryGetPropertyValue(key, out var node) || node is not JsonValue v)
+        {
+            return fallback;
+        }
+        if (v.TryGetValue<int>(out var i))
+        {
+            return i;
+        }
+        return v.TryGetValue<double>(out var d) ? (int)Math.Round(d) : fallback;
     }
 }

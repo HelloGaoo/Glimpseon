@@ -113,6 +113,23 @@ internal sealed class ComponentPreviewRenderer : IDisposable
         _host = null;
     }
 
+    // 调试导出
+    internal static async Task DumpAllAsync(string dir, IEnumerable<ComponentDefinition> defs)
+    {
+        Directory.CreateDirectory(dir);
+        using var renderer = new ComponentPreviewRenderer();
+        foreach (var def in defs)
+        {
+            var bitmap = await renderer.GetAsync(def);
+            if (bitmap is null)
+            {
+                continue;
+            }
+            using var stream = File.Create(Path.Combine(dir, def.Id + ".png"));
+            bitmap.Save(stream, new PngBitmapEncoderOptions());
+        }
+    }
+
     private static void ClearTransitions(Control root)
     {
         root.Transitions = null;
@@ -131,6 +148,8 @@ internal sealed class ComponentPreviewRenderer : IDisposable
         _stage = new Canvas();
         _host = new Window
         {
+            // 统一字族
+            FontFamily = Common.AppFontFamily,
             Width = 1,
             Height = 1,
             ShowInTaskbar = false,

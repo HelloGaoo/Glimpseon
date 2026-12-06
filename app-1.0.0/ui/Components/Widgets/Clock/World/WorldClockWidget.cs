@@ -203,7 +203,7 @@ public sealed class WorldClockWidget : WidgetCardBase
     private void ApplyPalette()
     {
         var p = WidgetSurfacePalette.Resolve(CardIsDark);
-        _meta.Foreground = CardInk.Faint(p);
+        _meta.Foreground = CardInk.Muted(p);
         foreach (var row in _rows)
         {
             row.Root.Background = row.Local
@@ -212,8 +212,8 @@ public sealed class WorldClockWidget : WidgetCardBase
             row.Root.BorderBrush = row.Local
                 ? CardAccent.Brush(0.26)
                 : new SolidColorBrush(p.Line, 0.55);
-            row.City.Foreground = row.Local ? CardAccent.Brush() : CardInk.Muted(p);
-            row.Date.Foreground = CardInk.Faint(p);
+            row.City.Foreground = row.Local ? CardAccent.Brush() : CardInk.Fg(p);
+            row.Date.Foreground = CardInk.Muted(p);
             row.Time.Foreground = CardInk.Fg(p);
         }
         _empty.Foreground = CardInk.Muted(p);

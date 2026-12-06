@@ -72,6 +72,7 @@ public sealed class DigitalClockWidget : WidgetCardBase
         TextAlignment = TextAlignment.Left,
         TextWrapping = TextWrapping.NoWrap,
         FontFamily = WidgetFonts.Ui,
+        FontWeight = WidgetWeight.Emphasis,
     };
     private readonly DayProgressBar _dayBar = new();
     private readonly DispatcherTimer _timer;
@@ -115,9 +116,6 @@ public sealed class DigitalClockWidget : WidgetCardBase
         ActualThemeVariantChanged += (_, _) => ApplyLook();
 
         Config.ClockColor.ValueChanged += _ => ApplyLook();
-        // 全局换肤后重解 免浅底白字
-        Config.ComponentTextColor.ValueChanged += _ => ApplyLook();
-        Config.ComponentCardColor.ValueChanged += _ => ApplyLook();
         Config.ClockSize.ValueChanged += _ => Relayout();
         Config.DateSize.ValueChanged += _ => Relayout();
         Config.ShowClockSeconds.ValueChanged += _ => { UpdateTime(); Relayout(); };
@@ -135,9 +133,10 @@ public sealed class DigitalClockWidget : WidgetCardBase
         // 空 = 跟随卡片文字色 全局换肤后仍保证对比度
         var ink = TryParseColor(Config.ClockColor.Value) ?? p.Text;
         _timeText.Foreground = new SolidColorBrush(ink);
-        _dateBrush = new SolidColorBrush(ink, CardInk.MutedOpacity);
+        // 日期主行全值 农历降一档 黑白保持纯净
+        _dateBrush = new SolidColorBrush(ink);
         _lunarBrush = new SolidColorBrush(ink, CardInk.FaintOpacity);
-        _secBrush = new SolidColorBrush(ink, CardInk.MutedOpacity);
+        _secBrush = new SolidColorBrush(ink);
         _dayBar.ApplyPalette(ThemeAccent(), p.Line, p.Text);
         PaintDate();
         Relayout();
@@ -210,16 +209,17 @@ public sealed class DigitalClockWidget : WidgetCardBase
         {
             return;
         }
-        var size = Math.Clamp(Config.DateSize.Value, 10.5, 12);
-        while (size > 10.5 && Measure(_dateCore, size, FontWeight.Normal) > availW)
+        // DateSize 是用户配置 不再被硬夹到 12
+        var size = Math.Clamp((double)Config.DateSize.Value, 14d, 20d);
+        while (size > 14 && Measure(_dateCore, size, FontWeight.Medium) > availW)
         {
             size -= 0.5;
         }
         _dateSize = Math.Round(size, 1);
         _showLunar = _lunar.Length > 0
                      && Bounds.Height >= 170
-                     && Measure(_dateCore, _dateSize, FontWeight.Normal)
-                     + Measure("  " + _lunar, _dateSize * 0.88, FontWeight.Normal) <= availW;
+                     && Measure(_dateCore, _dateSize, FontWeight.Medium)
+                     + Measure("  " + _lunar, _dateSize * 0.9, FontWeight.Normal) <= availW;
         PaintDate();
     }
 
@@ -241,11 +241,11 @@ public sealed class DigitalClockWidget : WidgetCardBase
         {
             inlines.Add(new Avalonia.Controls.Documents.Run("  ")
             {
-                FontSize = _dateSize * 0.88,
+                FontSize = _dateSize * 0.9,
             });
             inlines.Add(new Avalonia.Controls.Documents.Run(_lunar)
             {
-                FontSize = _dateSize * 0.88,
+                FontSize = _dateSize * 0.9,
                 Foreground = _lunarBrush,
             });
         }
@@ -304,7 +304,7 @@ public sealed class DigitalClockWidget : WidgetCardBase
         });
         if (_showSeconds)
         {
-            inlines.Add(new Avalonia.Controls.Documents.Run(" ")
+            inlines.Add(new Avalonia.Controls.Documents.Run("  ")
             {
                 FontSize = f * 0.30,
                 BaselineAlignment = Avalonia.Media.BaselineAlignment.Baseline,

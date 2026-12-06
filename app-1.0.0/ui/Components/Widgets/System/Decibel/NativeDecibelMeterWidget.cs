@@ -168,11 +168,12 @@ public sealed class NativeDecibelMeterWidget : WidgetCardBase
     {
         var dark = IsDarkNow;
         var sub = new SolidColorBrush(T("sub", dark));
-        _title.Foreground = sub;
+        var ink = new SolidColorBrush(T("ink", dark));
+        _title.Foreground = ink;
         _curLabel.Foreground = sub;
         _peakLabel.Foreground = sub;
-        _curValue.Foreground = sub;
-        _peakValue.Foreground = sub;
+        _curValue.Foreground = ink;
+        _peakValue.Foreground = ink;
     }
 
     private void OnDb(double db)

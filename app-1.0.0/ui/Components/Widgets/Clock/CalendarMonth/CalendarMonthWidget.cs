@@ -134,7 +134,7 @@ public sealed class CalendarMonthWidget : WidgetCardBase
         {
             Rows = 1,
             Columns = 7,
-            Height = 16,
+            Height = 20,
         };
         for (var i = 0; i < 7; i++)
         {
@@ -368,7 +368,7 @@ public sealed class CalendarMonthWidget : WidgetCardBase
         for (var i = 0; i < _weekdayTexts.Length; i++)
         {
             var weekend = i == 0 || i == 6;
-            _weekdayTexts[i].Foreground = weekend ? CardInk.Faint(p) : CardInk.Muted(p);
+            _weekdayTexts[i].Foreground = CardInk.Muted(p);
         }
     }
 }

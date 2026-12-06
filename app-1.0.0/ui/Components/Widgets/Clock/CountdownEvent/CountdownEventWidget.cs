@@ -65,10 +65,15 @@ public sealed class CountdownEventWidget : WidgetCardBase
     {
         _eventText.TextAlignment = TextAlignment.Center;
         _eventText.FontWeight = WidgetWeight.Title;
+        _eventText.TextTrimming = TextTrimming.CharacterEllipsis;
+        _eventText.MaxLines = 1;
         _daysText.TextAlignment = TextAlignment.Center;
         _daysText.FontWeight = WidgetWeight.Display;
         _daysText.VerticalAlignment = VerticalAlignment.Center;
         _targetText.TextAlignment = TextAlignment.Center;
+        // 超宽换行
+        _targetText.TextWrapping = TextWrapping.Wrap;
+        _targetText.MaxLines = 2;
 
         // 三层结构 大读数撑满中段
         _content = new Grid
@@ -104,6 +109,7 @@ public sealed class CountdownEventWidget : WidgetCardBase
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += (_, _) => UpdateCountdown();
         timer.Start();
+        SizeChanged += (_, _) => UpdateCountdown();
         UpdateCountdown();
         FitDays();
     }
@@ -160,12 +166,16 @@ public sealed class CountdownEventWidget : WidgetCardBase
         if (delta.TotalSeconds > 0)
         {
             _daysText.Text = $"{(int)delta.TotalDays}天 {delta.Hours:D2}:{delta.Minutes:D2}:{delta.Seconds:D2}";
-            _targetText.Text = $"{AppUtils.Tr("days_matter.target_date")}: {target:yyyy-MM-dd HH:mm}";
+            _targetText.Text = Width > 0 && Width < 240
+                ? $"{AppUtils.Tr("days_matter.target_date")}: {target:MM-dd HH:mm}"
+                : $"{AppUtils.Tr("days_matter.target_date")}: {target:yyyy-MM-dd HH:mm}";
         }
         else
         {
             _daysText.Text = AppUtils.Tr("countdown.expired");
-            _targetText.Text = $"{target:yyyy-MM-dd HH:mm}";
+            _targetText.Text = Width > 0 && Width < 240
+                ? $"{AppUtils.Tr("days_matter.target_date")}: {target:MM-dd HH:mm}"
+                : $"{target:yyyy-MM-dd HH:mm}";
         }
     }
 

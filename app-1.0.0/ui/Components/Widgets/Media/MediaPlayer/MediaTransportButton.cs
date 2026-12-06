@@ -48,10 +48,11 @@ using Avalonia.VisualTree;
 
 namespace Glimpseon.UI;
 
-// 媒体控制圆键: 不继承 Fluent Button 模板, 避免悬停时绿色的播放键被主题灰底盖掉
+// 媒体控制键: 不继承 Fluent Button 模板, 避免悬停时被主题灰底盖掉
 internal sealed class MediaTransportButton : Border
 {
-    private readonly TextBlock _glyph = new();
+    // FluentAvalonia 内嵌 Symbols 字体 的 filled 字形 与 Win11 媒体键同款
+    private readonly FASymbolIcon _glyph = new();
     private readonly bool _accent;
     private bool _hover;
     private bool _pressed;
@@ -66,17 +67,15 @@ internal sealed class MediaTransportButton : Border
         Child = _glyph;
         Background = Brushes.Transparent;
         Cursor = new Cursor(StandardCursorType.Hand);
-        _glyph.FontFamily = FAIcons.SymbolsFont;
         _glyph.HorizontalAlignment = HorizontalAlignment.Center;
         _glyph.VerticalAlignment = VerticalAlignment.Center;
-        _glyph.TextAlignment = TextAlignment.Center;
         _glyph.IsHitTestVisible = false;
     }
 
-    public string Glyph
+    public FASymbol Symbol
     {
-        get => _glyph.Text ?? "";
-        set => _glyph.Text = value;
+        get => _glyph.Symbol;
+        set => _glyph.Symbol = value;
     }
 
     public void Configure(double size, double glyphSize, Color accent, Color glyphColor)
@@ -84,7 +83,7 @@ internal sealed class MediaTransportButton : Border
         Width = size;
         Height = size;
         CornerRadius = new CornerRadius(size / 2);
-        _glyph.FontSize = glyphSize;
+        _glyph.FontSize = Math.Max(WidgetType.Micro, glyphSize);
         _accentColor = accent;
         _glyphColor = glyphColor;
         Refresh();
@@ -92,26 +91,19 @@ internal sealed class MediaTransportButton : Border
 
     private void Refresh()
     {
+        // 纯图案: 任何状态都不画底板/阴影 只改字形颜色与按下缩放
+        Background = Brushes.Transparent;
+        BoxShadow = default;
         if (_accent)
         {
-            Background = new SolidColorBrush(_accentColor, _pressed ? 0.82 : 1.0);
-            _glyph.Foreground = new SolidColorBrush(_glyphColor);
-            BoxShadow = _hover
-                ? new BoxShadows(new BoxShadow
-                {
-                    Blur = 14,
-                    Color = Color.FromArgb(110, _accentColor.R, _accentColor.G, _accentColor.B),
-                })
-                : default;
+            _glyph.Foreground = new SolidColorBrush(_accentColor, _pressed ? 0.72 : 1.0);
         }
         else
         {
-            Background = _hover ? new SolidColorBrush(_glyphColor, 0.12) : Brushes.Transparent;
-            _glyph.Foreground = new SolidColorBrush(_glyphColor, _pressed ? 1.0 : _hover ? 0.95 : 0.72);
-            BoxShadow = default;
+            _glyph.Foreground = new SolidColorBrush(_glyphColor, _pressed ? 1.0 : _hover ? 1.0 : 0.86);
         }
         RenderTransformOrigin = RelativePoint.Center;
-        RenderTransform = _pressed ? new ScaleTransform(0.92, 0.92) : null;
+        RenderTransform = _pressed ? new ScaleTransform(0.90, 0.90) : null;
     }
 
     protected override void OnPointerEntered(PointerEventArgs e)
