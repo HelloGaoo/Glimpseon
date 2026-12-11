@@ -238,6 +238,7 @@ public sealed class NotificationCenter
         }
         ScheduleSave();
         consumer?.Dismiss(id);
+        NotifyFinished(id);
         return true;
     }
 
@@ -336,6 +337,18 @@ public sealed class NotificationCenter
         }
     }
 
+    private void NotifyFinished(string id)
+    {
+        try
+        {
+            Finished?.Invoke(id);
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[通知中心] 关闭回调失败: {e.Message}");
+        }
+    }
+
     private void Finish(string id)
     {
         lock (_gate)
@@ -352,14 +365,7 @@ public sealed class NotificationCenter
             _active = Math.Max(0, _active - 1);
         }
         ScheduleSave();
-        try
-        {
-            Finished?.Invoke(id);
-        }
-        catch (Exception e)
-        {
-            Log.Warning($"[通知中心] 关闭回调失败: {e.Message}");
-        }
+        NotifyFinished(id);
         Dispatcher.UIThread.Post(Pump);
     }
 
@@ -431,6 +437,7 @@ public sealed class NotificationCenter
         foreach (var (id, consumer) in stale)
         {
             consumer.Dismiss(id);
+            NotifyFinished(id);
         }
     }
 

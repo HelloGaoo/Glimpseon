@@ -599,6 +599,7 @@ public class NotificationView : UserControl
             BgAlpha = _bgColorPicker.Color.A,
             TextColor = _fgColorPicker.Color.ToString(),
             FontSize = (int)(_fontSizeSpin.Value ?? 24),
+            HasFontSize = true,
             FontWeight = _fontWeightCombo.SelectedIndex,
             TtsVoice = (_ttsVoiceCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "done",
             TtsRate = (int)(_ttsRateSpin.Value ?? 100),
@@ -669,6 +670,7 @@ public class NotificationView : UserControl
             RefreshQueueTable();
             NotificationCenter.Instance.Submit(next.Request with
             {
+                Id = next.Uid,
                 Source = "notification_page",
                 Channel = "manual",
                 SourceId = next.Uid,
@@ -685,6 +687,7 @@ public class NotificationView : UserControl
         Log.Info($"队列发送通知: {head.Request.Content[..Math.Min(30, head.Request.Content.Length)]}");
         var id = NotificationCenter.Instance.Submit(head.Request with
         {
+            Id = head.Uid,
             Source = "notification_page",
             Channel = "manual",
             SourceId = head.Uid,

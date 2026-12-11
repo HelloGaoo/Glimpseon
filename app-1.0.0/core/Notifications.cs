@@ -600,23 +600,30 @@ public sealed class FullscreenPopupWindow : NotifPopupWindow
     private TextBlock? _clockText;
 
     // 云母底色
+    // 纯黑视为未指定底色 交给云母
+    private static bool IsBlackBackground(string hex) =>
+        Color.TryParse(hex, out var color) && color.R == 0 && color.G == 0 && color.B == 0;
+
+    private void ApplyMicaBackdrop()
+    {
+        var handle = TryGetPlatformHandle()?.Handle ?? nint.Zero;
+        Native.ApplyMica(handle, true);
+    }
+
     private void ApplySurface(bool log)
     {
-        if (!BgColor.Equals("#000000", StringComparison.OrdinalIgnoreCase))
+        if (!IsBlackBackground(BgColor))
         {
             Background = new SolidColorBrush(NotificationPalette.CardBackground(true, BgColor, BgAlpha));
             return;
         }
-        var level = ActualTransparencyLevel;
-        var material = level == WindowTransparencyLevel.Mica
-            || level == WindowTransparencyLevel.AcrylicBlur
-            || level == WindowTransparencyLevel.Blur;
-        Background = new SolidColorBrush(material
+        var supported = OperatingSystem.IsWindows() && Environment.OSVersion.Version.Build >= 22000;
+        Background = new SolidColorBrush(supported
             ? Color.FromArgb(112, 16, 16, 18)
             : Color.FromRgb(16, 16, 18));
         if (log)
         {
-            Log.Info($"[全屏] 装饰={WindowDecorations} 实际材质={level} 背景={(material ? "材质透出" : "不透明回退")}");
+            Log.Info($"[全屏] 材质={ActualTransparencyLevel} 云母={(supported ? "开" : "关")}");
         }
     }
 
@@ -1028,6 +1035,17 @@ public sealed class FullscreenPopupWindow : NotifPopupWindow
         MaxHeight = sh;
 
         ApplySurface(true);
+        ApplyMicaBackdrop();
+        Activated += (_, _) => ApplyMicaBackdrop();
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == ActualTransparencyLevelProperty)
+            {
+                ApplyMicaBackdrop();
+            }
+        };
+        DispatcherTimer.RunOnce(ApplyMicaBackdrop, TimeSpan.FromMilliseconds(300));
+        DispatcherTimer.RunOnce(ApplyMicaBackdrop, TimeSpan.FromMilliseconds(1200));
         _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _clockTimer.Tick += (_, _) =>
         {

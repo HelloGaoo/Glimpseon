@@ -420,6 +420,23 @@ internal static class Native
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
+    private const int DwmwaUseImmersiveDarkMode = 20;
+    private const int DwmwaSystemBackdropType = 38;
+    private const int BackdropMica = 2;
+
+    // 启用云母
+    public static void ApplyMica(IntPtr hwnd, bool dark)
+    {
+        if (hwnd == nint.Zero)
+        {
+            return;
+        }
+        var mode = dark ? 1 : 0;
+        DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref mode, sizeof(int));
+        var backdrop = BackdropMica;
+        DwmSetWindowAttribute(hwnd, DwmwaSystemBackdropType, ref backdrop, sizeof(int));
+    }
+
     // 关 DWM 窗口阴影
     public static void DisableShadow(IntPtr hwnd)
     {
