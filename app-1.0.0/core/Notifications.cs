@@ -25,6 +25,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Glimpseon.Core.Win32;
 
@@ -35,6 +36,8 @@ public static class NotifType
     public const string Scroll = "scroll";
     public const string Corner = "corner";
     public const string Fullscreen = "fullscreen";
+    // 纯语音
+    public const string SpeakOnly = "speak";
 }
 
 // 公告存储
@@ -184,11 +187,29 @@ public sealed record NotificationRequest
     public int BgAlpha { get; init; } = 180;
     public string TextColor { get; init; } = "#ffffff";
     public int FontSize { get; init; } = 24;
-    // 0=Normal 1=Bold 2=Black
+    // 字重
     public int FontWeight { get; init; } = 1;
     public string TtsVoice { get; init; } = "zh-CN-XiaoxiaoNeural";
     public int TtsRate { get; init; } = 100;
     public int TtsVolume { get; init; } = 100;
+
+    // 默认值兼容
+    public string Id { get; init; } = "";
+    public string Source { get; init; } = "";
+    public string SourceId { get; init; } = "";
+    public string Channel { get; init; } = "default";
+    public NotificationPriority Priority { get; init; } = NotificationPriority.Normal;
+    public NotificationSeverity Severity { get; init; } = NotificationSeverity.Info;
+    public string Title { get; init; } = "";
+    public string DedupeKey { get; init; } = "";
+    public bool RequireAck { get; init; }
+    public DateTime CreatedAt { get; init; }
+    public DateTime? ExpiresAt { get; init; }
+    public NotificationSpeakPolicy SpeakPolicy { get; init; } = NotificationSpeakPolicy.None;
+    public NotificationSlots? Slots { get; init; }
+    // 字号标记
+    public bool HasFontSize { get; init; }
+    internal long Order { get; init; }
 }
 
 public static class NotifPalette
@@ -204,16 +225,21 @@ public static class NotifPalette
 
 public abstract class NotifPopupWindow : Window
 {
-    protected readonly string Text;
-    protected readonly string BgColor;
-    protected readonly int BgAlpha;
-    protected readonly string TextColor;
-    protected new readonly int FontSize;
-    protected new readonly int FontWeight;
+    protected NotificationRequest Request { get; private set; }
+    protected string Text { get; private set; }
+    protected string BgColor { get; private set; }
+    protected int BgAlpha { get; private set; }
+    protected string TextColor { get; private set; }
+    protected new int FontSize { get; private set; }
+    protected new int FontWeight { get; private set; }
+    public string NotificationId => Request.Id;
+    // 手动确认
+    public bool Acknowledged { get; set; }
     public Action? Finished { get; set; }
 
     protected NotifPopupWindow(NotificationRequest request, bool mouseThrough)
     {
+        Request = request;
         Text = request.Content;
         BgColor = request.BgColor;
         BgAlpha = request.BgAlpha;
@@ -221,6 +247,8 @@ public abstract class NotifPopupWindow : Window
         FontSize = request.FontSize;
         FontWeight = request.FontWeight;
 
+        // 固定主题
+        RequestedThemeVariant = Application.Current?.ActualThemeVariant ?? Avalonia.Styling.ThemeVariant.Dark;
         WindowDecorations = global::Avalonia.Controls.WindowDecorations.None;
         Topmost = true;
         ShowInTaskbar = false;
@@ -229,11 +257,10 @@ public abstract class NotifPopupWindow : Window
         Background = Brushes.Transparent;
         FontFamily = Glimpseon.UI.Common.AppFontFamily;
 
-        var weight = MapFontWeight();
-        CreateContent(weight);
-
+        // 延迟建窗
         Opened += (_, _) =>
         {
+            CreateContent(MapFontWeight());
             var handle = TryGetPlatformHandle()?.Handle ?? nint.Zero;
             if (handle != nint.Zero)
             {
@@ -243,7 +270,7 @@ public abstract class NotifPopupWindow : Window
                     Native.SetMouseThrough(handle, true);
                 }
             }
-            OnOpenedCustom();
+            Dispatcher.UIThread.Post(OnOpenedCustom, DispatcherPriority.Loaded);
         };
         Closed += (_, _) =>
         {
@@ -253,6 +280,35 @@ public abstract class NotifPopupWindow : Window
     }
 
     protected abstract void CreateContent(FontWeight weight);
+
+    /// <summary>就地刷新</summary>
+    public virtual void UpdateRequest(NotificationRequest request)
+    {
+        Request = request;
+        Text = request.Content;
+        BgColor = request.BgColor;
+        BgAlpha = request.BgAlpha;
+        TextColor = request.TextColor;
+        FontSize = request.FontSize;
+        FontWeight = request.FontWeight;
+        CreateContent(MapFontWeight());
+    }
+
+    protected bool IsDark => ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
+
+    // 字号来源
+    protected double BaseFont(double height) => Request.HasFontSize
+        ? Math.Clamp(Request.FontSize, 10, 96)
+        : NotificationLayout.BaseFont(Config.NotificationDistance.Value, height);
+
+    /// <summary>工作区</summary>
+    protected (PixelRect Px, double Scale, double W, double H) Metrics()
+    {
+        var screen = Screens?.Primary;
+        var px = screen?.WorkingArea ?? new PixelRect(0, 0, 1920, 1040);
+        var scale = screen?.Scaling ?? 1.0;
+        return (px, scale, px.Width / scale, px.Height / scale);
+    }
 
     protected virtual void OnOpenedCustom()
     {
@@ -293,6 +349,26 @@ public abstract class NotifPopupWindow : Window
         _ => global::Avalonia.Media.FontWeight.Bold,
     };
 
+    // 来源名称
+    protected static string SourceLabel(string source)
+    {
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return Constants.AppName;
+        }
+        if (source.StartsWith("plugin:", StringComparison.Ordinal))
+        {
+            return "插件";
+        }
+        return source switch
+        {
+            "automation" => "自动化",
+            "notification_page" => "通知",
+            "system" => Constants.AppName,
+            _ => source,
+        };
+    }
+
     protected TextBlock MakeLabel(bool wrap = false)
     {
         return new TextBlock
@@ -324,87 +400,176 @@ public abstract class NotifPopupWindow : Window
 
 public sealed class ScrollBannerWindow : NotifPopupWindow
 {
-    private readonly int _pixelsPerSecond;
-    private readonly int _durationSeconds;
-    private readonly int _bgHeight;
-    private readonly bool _mouseThrough;
-    private Canvas _canvas = null!;
+    private readonly int _configuredHeight;
+    private double _heightDip;
+    private Border _viewport = null!;
     private TextBlock _label = null!;
-    private DispatcherTimer? _timer;
-    private Stopwatch _stopwatch = null!;
-    private double _scrollOffset;
+    private TranslateTransform _translate = null!;
+    private Border _chip = null!;
+    private TextBlock _source = null!;
+    private DispatcherTimer? _closeTimer;
+    private DispatcherTimer? _scrollTimer;
+    private Stopwatch? _stopwatch;
+    private double _textWidth;
+    private double _viewportWidth;
+    private double _speed;
     private double _lastTime;
-    private bool _mustFinish;
-    private int _completedLoops;
 
     public ScrollBannerWindow(NotificationRequest request, int pixelsPerSecond, int bgHeight, bool mouseThrough)
         : base(request, mouseThrough)
     {
-        _pixelsPerSecond = pixelsPerSecond;
-        _durationSeconds = request.Duration;
-        _bgHeight = bgHeight;
-        _mouseThrough = mouseThrough;
+        _configuredHeight = bgHeight;
+        _speed = Math.Max(20, pixelsPerSecond);
     }
 
     protected override void CreateContent(FontWeight weight)
     {
-        var bg = new Border { Background = MakeBgBrush(BgColor, BgAlpha) };
-        _canvas = new Canvas { ClipToBounds = true };
+        var dark = IsDark;
+        var (_, _, sw, sh) = Metrics();
+        var b = BaseFont(sh);
+        _heightDip = Math.Max(NotificationLayout.BannerHeight(sh), Math.Min(_configuredHeight, 160));
+        var severity = Request.Severity;
+        var accent = NotificationPalette.Severity(severity);
+        var headline = Request.Slots?.Headline;
+        if (string.IsNullOrWhiteSpace(headline))
+        {
+            headline = string.IsNullOrWhiteSpace(Request.Title) ? Text : Request.Title;
+        }
+
+        var chip = new Border
+        {
+            Background = new SolidColorBrush(NotificationPalette.SeveritySurface(severity, dark)),
+            CornerRadius = new CornerRadius(999),
+            Padding = new Thickness(b * 0.42, b * 0.14, b * 0.42, b * 0.14),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = NotificationPalette.SeverityLabel(severity),
+                FontSize = NotificationLayout.Meta(b),
+                FontWeight = global::Avalonia.Media.FontWeight.SemiBold,
+                Foreground = new SolidColorBrush(accent),
+            },
+        };
+
+        _chip = chip;
+        _viewport = new Border { ClipToBounds = true, Height = _heightDip };
         _label = new TextBlock
         {
-            Text = Text,
-            Foreground = new SolidColorBrush(ParseColor(TextColor)),
-            FontSize = FontSize,
+            Text = headline,
+            FontSize = NotificationLayout.Body(b),
             FontWeight = weight,
+            Foreground = new SolidColorBrush(dark ? Colors.White : Color.Parse("#1A1A1A")),
         };
-        _canvas.Children.Add(_label);
-        Content = new Panel { Children = { bg, _canvas } };
+        _translate = new TranslateTransform();
+        _label.RenderTransform = _translate;
+        _viewport.Child = _label;
+
+        var source = new TextBlock
+        {
+            Text = SourceLabel(Request.Source),
+            FontSize = NotificationLayout.Meta(b),
+            Opacity = 0.72,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _source = source;
+
+        var grid = new Grid
+        {
+            Height = _heightDip,
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            Margin = new Thickness(b * 0.7, 0, b * 0.7, 0),
+        };
+        Grid.SetColumn(chip, 0);
+        Grid.SetColumn(_viewport, 1);
+        Grid.SetColumn(source, 2);
+        _viewport.Margin = new Thickness(b * 0.5, 0, b * 0.5, 0);
+        grid.Children.Add(chip);
+        grid.Children.Add(_viewport);
+        grid.Children.Add(source);
+
+        Content = new Panel
+        {
+            Children =
+            {
+                new Border
+                {
+                    Background = new SolidColorBrush(NotificationPalette.BannerSurface(dark)),
+                    BorderBrush = new SolidColorBrush(dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0)),
+                    BorderThickness = new Thickness(0, 0, 0, 1),
+                    Child = grid,
+                },
+                new Border
+                {
+                    Height = 2,
+                    Background = new SolidColorBrush(accent),
+                    VerticalAlignment = VerticalAlignment.Top,
+                },
+            },
+        };
+        // 兜底底色
+        Background = new SolidColorBrush(NotificationPalette.BannerSurface(dark));
+    }
+
+    // 整屏覆盖
+    private (PixelRect Px, double Scale, double W, double H) FullMetrics()
+    {
+        var screen = Screens?.Primary;
+        var px = screen?.Bounds ?? new PixelRect(0, 0, 1920, 1080);
+        var scale = screen?.Scaling ?? 1.0;
+        return (px, scale, px.Width / scale, px.Height / scale);
     }
 
     protected override void OnOpenedCustom()
     {
-        var wa = WorkingArea();
-        Position = new PixelPoint(wa.X, wa.Y + 60);
-        Width = wa.Width;
-        Height = _bgHeight;
-        MinWidth = wa.Width;
-        MinHeight = _bgHeight;
-        MaxWidth = wa.Width;
-        MaxHeight = _bgHeight;
+        var (px, scale, sw, sh) = FullMetrics();
+        Position = new PixelPoint(px.X, px.Y + (int)Math.Round(sh * 0.05 * scale));
+        Width = sw;
+        Height = _heightDip;
+        MinWidth = sw;
+        MinHeight = _heightDip;
+        MaxWidth = sw;
+        MaxHeight = _heightDip;
 
+        // 可视宽度
+        var b = BaseFont(sh);
+        _chip.Measure(Size.Infinity);
+        _source.Measure(Size.Infinity);
+        var chrome = b * 2.4 + _chip.DesiredSize.Width + _source.DesiredSize.Width;
+        _viewportWidth = Math.Max(120, sw - chrome);
+        _viewport.Width = _viewportWidth;
+        // 裁剪防溢出
+        _viewport.Clip = new RectangleGeometry(new Rect(0, 0, _viewportWidth, _heightDip));
         _label.Measure(Size.Infinity);
-        var labelW = _label.DesiredSize.Width;
-        var labelH = _label.DesiredSize.Height;
+        _textWidth = _label.DesiredSize.Width;
+        var textHeight = _label.DesiredSize.Height;
+        _label.Margin = new Thickness(0, Math.Max(0, (_heightDip - textHeight) / 2), 0, 0);
 
-        _scrollOffset = wa.Width;
-        var vOffset = Math.Max(0, (int)(_bgHeight - labelH) / 2);
-        Canvas.SetLeft(_label, _scrollOffset);
-        Canvas.SetTop(_label, vOffset);
-
-        // 滚动16ms
-        _stopwatch = Stopwatch.StartNew();
-        _lastTime = 0;
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-        _timer.Tick += (_, _) => ScrollStep();
-        _timer.Start();
-        Log.Debug($"滚动动画已启动 速度 {_pixelsPerSecond}px/s时长 {_durationSeconds}s");
-
-        _ = Task.Delay(TimeSpan.FromSeconds(_durationSeconds)).ContinueWith(_ =>
+        // 右向左滚动
+        if (_viewportWidth > 0)
         {
-            Dispatcher.UIThread.Post(() =>
-            {
-                _mustFinish = true;
-                if (_completedLoops >= 1)
-                {
-                    _timer?.Stop();
-                    Close();
-                }
-            });
-        });
+            _translate.X = _viewportWidth;
+            _stopwatch = Stopwatch.StartNew();
+            _lastTime = 0;
+            _scrollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+            _scrollTimer.Tick += (_, _) => ScrollStep();
+            _scrollTimer.Start();
+        }
+        else
+        {
+            _translate.X = 0;
+        }
+
+        _closeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Max(1, Request.Duration)) };
+        _closeTimer.Tick += (_, _) => Close();
+        _closeTimer.Start();
     }
 
     private void ScrollStep()
     {
+        if (_stopwatch is null)
+        {
+            return;
+        }
         var now = _stopwatch.Elapsed.TotalSeconds;
         var dt = now - _lastTime;
         _lastTime = now;
@@ -412,27 +577,17 @@ public sealed class ScrollBannerWindow : NotifPopupWindow
         {
             return;
         }
-
-        _scrollOffset -= _pixelsPerSecond * dt;
-        var labelW = _label.DesiredSize.Width;
-        if (_scrollOffset + labelW <= 0)
+        _translate.X -= _speed * dt;
+        if (_translate.X + _textWidth <= 0)
         {
-            _completedLoops++;
-            if (_mustFinish)
-            {
-                _timer?.Stop();
-                Close();
-                return;
-            }
-            _scrollOffset = Width;
+            _translate.X = _viewportWidth;
         }
-        Canvas.SetLeft(_label, (int)_scrollOffset);
     }
 
     protected override void OnClosedCustom()
     {
-        _timer?.Stop();
-        Log.Debug($"滚动横幅关闭 {_completedLoops}轮");
+        _closeTimer?.Stop();
+        _scrollTimer?.Stop();
     }
 }
 
@@ -440,38 +595,471 @@ public sealed class ScrollBannerWindow : NotifPopupWindow
 
 public sealed class FullscreenPopupWindow : NotifPopupWindow
 {
-    private readonly int _durationSeconds;
+    private DispatcherTimer? _closeTimer;
+    private DispatcherTimer? _clockTimer;
+    private TextBlock? _clockText;
+
+    // 云母底色
+    private void ApplySurface(bool log)
+    {
+        if (!BgColor.Equals("#000000", StringComparison.OrdinalIgnoreCase))
+        {
+            Background = new SolidColorBrush(NotificationPalette.CardBackground(true, BgColor, BgAlpha));
+            return;
+        }
+        var level = ActualTransparencyLevel;
+        var material = level == WindowTransparencyLevel.Mica
+            || level == WindowTransparencyLevel.AcrylicBlur
+            || level == WindowTransparencyLevel.Blur;
+        Background = new SolidColorBrush(material
+            ? Color.FromArgb(112, 16, 16, 18)
+            : Color.FromRgb(16, 16, 18));
+        if (log)
+        {
+            Log.Info($"[全屏] 装饰={WindowDecorations} 实际材质={level} 背景={(material ? "材质透出" : "不透明回退")}");
+        }
+    }
 
     public FullscreenPopupWindow(NotificationRequest request) : base(request, mouseThrough: false)
     {
-        _durationSeconds = request.Duration;
+        // 云母窗口
+        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
+        ShowActivated = true;
+        // DWM 材质
+        WindowDecorations = WindowDecorations.BorderOnly;
+        ExtendClientAreaToDecorationsHint = true;
+        ExtendClientAreaTitleBarHeightHint = 0;
+        TransparencyLevelHint = OperatingSystem.IsWindows() && Environment.OSVersion.Version.Build >= 22000
+            ?
+            [
+                WindowTransparencyLevel.Mica,
+                WindowTransparencyLevel.AcrylicBlur,
+                WindowTransparencyLevel.Blur,
+            ]
+            :
+            [
+                WindowTransparencyLevel.AcrylicBlur,
+                WindowTransparencyLevel.Blur,
+            ];
+        TransparencyBackgroundFallback = new SolidColorBrush(Color.FromRgb(16, 16, 18));
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
     }
 
     protected override void CreateContent(FontWeight weight)
     {
-        var bg = new Border { Background = MakeBgBrush(BgColor, BgAlpha) };
-        var label = MakeLabel(wrap: true);
-        label.HorizontalAlignment = HorizontalAlignment.Center;
-        label.VerticalAlignment = VerticalAlignment.Center;
-        label.TextAlignment = TextAlignment.Center;
-        Content = new Panel { Children = { bg, label } };
+        var dark = true;
+        var (_, _, sw, sh) = FullMetrics();
+        var b = BaseFont(sh);
+        var (statusH, actionH) = NotificationLayout.Fullscreen(b);
+        ApplySurface(false);
+        var hairline = new SolidColorBrush(dark
+            ? Color.FromArgb(28, 255, 255, 255)
+            : Color.FromArgb(16, 0, 0, 0));
+        var severity = Request.Severity;
+        var accent = NotificationPalette.Severity(severity);
+        var slots = Request.Slots;
+        var headline = slots?.Headline;
+        if (string.IsNullOrWhiteSpace(headline))
+        {
+            headline = string.IsNullOrWhiteSpace(Request.Title) ? Text : Request.Title;
+        }
+        var subline = slots?.Subline ?? "";
+        var metaSize = Math.Max(18, b * 0.68);
+        var statusSize = Math.Max(24, b * 0.95);
+        var bodySize = NotificationLayout.Body(b);
+        var ink = TextColor.ToLowerInvariant() == "#ffffff" && !dark
+            ? Color.Parse("#1A1A1A")
+            : ParseColor(TextColor);
+
+        // 状态栏
+        var chip = new Border
+        {
+            Background = new SolidColorBrush(NotificationPalette.SeveritySurface(severity, dark)),
+            CornerRadius = new CornerRadius(999),
+            Padding = new Thickness(b * 0.6, b * 0.22, b * 0.6, b * 0.22),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = NotificationPalette.SeverityLabel(severity),
+                FontSize = statusSize,
+                FontWeight = global::Avalonia.Media.FontWeight.SemiBold,
+                Foreground = new SolidColorBrush(accent),
+            },
+        };
+        // 标题优先
+        var source = new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(Request.Title) ? SourceLabel(Request.Source) : Request.Title,
+            FontSize = statusSize * 1.15,
+            FontWeight = global::Avalonia.Media.FontWeight.SemiBold,
+            Opacity = 0.86,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(b * 0.7, 0, 0, 0),
+        };
+        // 实时时钟
+        var clock = new TextBlock
+        {
+            Text = DateTime.Now.ToString("HH:mm:ss"),
+            FontFamily = Glimpseon.UI.WidgetFonts.Num,
+            FontSize = statusSize * 1.2,
+            Opacity = 0.9,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _clockText = clock;
+        var statusGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+        Grid.SetColumn(chip, 0);
+        Grid.SetColumn(source, 1);
+        Grid.SetColumn(clock, 2);
+        statusGrid.Children.Add(chip);
+        statusGrid.Children.Add(source);
+        statusGrid.Children.Add(clock);
+        var statusRow = new Border
+        {
+            Height = statusH,
+            Padding = new Thickness(b * 0.7, 0, b * 0.7, 0),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            BorderBrush = hairline,
+            Child = statusGrid,
+        };
+
+        // 主视觉
+        var ratio = sw / Math.Max(1, sh);
+        var stacked = ratio < 1.3;
+        var icon = new Border
+        {
+            Width = b * 2.3,
+            Height = b * 2.3,
+            CornerRadius = new CornerRadius(999),
+            Background = new SolidColorBrush(NotificationPalette.SeveritySurface(severity, dark)),
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, b * 0.18, 0, 0),
+            Child = new TextBlock
+            {
+                Text = severity is NotificationSeverity.Critical or NotificationSeverity.Error
+                    ? Glimpseon.UI.AppIcons.Warning
+                    : Glimpseon.UI.AppIcons.Info,
+                FontFamily = Glimpseon.UI.AppIcons.Family,
+                FontSize = b * 1.15,
+                Foreground = new SolidColorBrush(accent),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+        var titleStack = new StackPanel { Spacing = b * 0.24, VerticalAlignment = VerticalAlignment.Center };
+        titleStack.Children.Add(new TextBlock
+        {
+            Text = headline,
+            FontSize = NotificationLayout.FullscreenTitle(b),
+            FontWeight = global::Avalonia.Media.FontWeight.Bold,
+            Foreground = new SolidColorBrush(ink),
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
+        });
+        if (!string.IsNullOrWhiteSpace(subline))
+        {
+            titleStack.Children.Add(new TextBlock
+            {
+                Text = subline,
+                FontSize = bodySize * 1.1,
+                FontWeight = global::Avalonia.Media.FontWeight.SemiBold,
+                Foreground = new SolidColorBrush(ink, 0.82),
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 2,
+            });
+        }
+        var heroLeft = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(icon, 0);
+        Grid.SetColumn(titleStack, 1);
+        titleStack.Margin = new Thickness(b * 0.62, 0, 0, 0);
+        heroLeft.Children.Add(icon);
+        heroLeft.Children.Add(titleStack);
+
+        // 基线对齐
+        var metricValue = slots?.Metric?.Value ?? "—";
+        var metricUnit = slots?.Metric?.Unit ?? "";
+        var metricLabel = slots?.Metric?.Label ?? "";
+        var metricLine = new TextBlock
+        {
+            FontFamily = Glimpseon.UI.WidgetFonts.Num,
+            FontSize = NotificationLayout.FullscreenMetric(b),
+            Foreground = new SolidColorBrush(accent),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        metricLine.Inlines!.Add(new Avalonia.Controls.Documents.Run(metricValue)
+        {
+            FontSize = NotificationLayout.FullscreenMetric(b),
+            FontWeight = global::Avalonia.Media.FontWeight.SemiBold,
+        });
+        if (!string.IsNullOrWhiteSpace(metricUnit))
+        {
+            metricLine.Inlines!.Add(new Avalonia.Controls.Documents.Run($" {metricUnit}")
+            {
+                FontSize = bodySize * 1.1,
+                FontWeight = global::Avalonia.Media.FontWeight.Medium,
+                Foreground = new SolidColorBrush(ink, 0.72),
+            });
+        }
+        var metricStack = new StackPanel
+        {
+            Spacing = b * 0.16,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            MaxWidth = b * 9,
+        };
+        metricStack.Children.Add(metricLine);
+        if (!string.IsNullOrWhiteSpace(metricLabel))
+        {
+            metricStack.Children.Add(new TextBlock
+            {
+                Text = metricLabel,
+                FontSize = metaSize * 1.15,
+                Foreground = new SolidColorBrush(ink, 0.7),
+                HorizontalAlignment = HorizontalAlignment.Right,
+            });
+        }
+        if (slots?.Metric?.Progress is { } progress)
+        {
+            // 自绘进度条
+            var fillRatio = Math.Clamp(progress, 0, 1);
+            var fillHost = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions(
+                    $"{Math.Max(0.001, fillRatio)}*,{Math.Max(0.001, 1 - fillRatio)}*"),
+            };
+            var fill = new Border
+            {
+                CornerRadius = new CornerRadius(999),
+                Background = new SolidColorBrush(accent),
+            };
+            Grid.SetColumn(fill, 0);
+            fillHost.Children.Add(fill);
+            metricStack.Children.Add(new Border
+            {
+                Width = b * 7.5,
+                Height = Math.Max(6, b * 0.16),
+                CornerRadius = new CornerRadius(999),
+                Background = new SolidColorBrush(dark ? Color.FromArgb(38, 255, 255, 255) : Color.FromArgb(26, 0, 0, 0)),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, b * 0.3, 0, 0),
+                Child = fillHost,
+            });
+        }
+
+        var hero = new Grid
+        {
+            ColumnDefinitions = stacked ? new ColumnDefinitions("1.35*,1*") : new ColumnDefinitions("1.5*,1*"),
+            Margin = new Thickness(b * 0.9, b * 0.45, b * 0.9, b * 0.35),
+        };
+        heroLeft.Margin = new Thickness(0, 0, NotificationLayout.Gap(b), 0);
+        Grid.SetColumn(heroLeft, 0);
+        Grid.SetColumn(metricStack, 1);
+        hero.Children.Add(heroLeft);
+        hero.Children.Add(metricStack);
+
+        // 信息带
+        var facts = slots?.Facts ?? [];
+        var factCols = facts.Count == 0 ? 0 : Math.Min(stacked ? 3 : 6, facts.Count);
+        var factRows = factCols == 0 ? 0 : (facts.Count + factCols - 1) / factCols;
+        var factsGrid = new Grid();
+        if (factCols > 0)
+        {
+            var cols = new ColumnDefinitions();
+            for (var i = 0; i < factCols; i++)
+            {
+                cols.Add(new ColumnDefinition(1, GridUnitType.Star));
+            }
+            var rows = new RowDefinitions();
+            for (var i = 0; i < factRows; i++)
+            {
+                rows.Add(new RowDefinition(1, GridUnitType.Star));
+            }
+            factsGrid.ColumnDefinitions = cols;
+            factsGrid.RowDefinitions = rows;
+            for (var i = 0; i < facts.Count; i++)
+            {
+                var col = i % factCols;
+                var row = i / factCols;
+                var cell = new Border
+                {
+                    Padding = new Thickness(b * 0.55, b * 0.16, b * 0.55, b * 0.16),
+                    BorderThickness = new Thickness(col == 0 ? 0 : 1, row == 0 ? 0 : 1, 0, 0),
+                    BorderBrush = hairline,
+                    Child = new StackPanel
+                    {
+                        Spacing = b * 0.16,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Children =
+                        {
+                            new TextBlock
+                            {
+                                Text = facts[i].Label,
+                                FontSize = metaSize,
+                                Foreground = new SolidColorBrush(ink, 0.55),
+                            },
+                            new TextBlock
+                            {
+                                Text = facts[i].Value,
+                                FontFamily = Glimpseon.UI.WidgetFonts.Num,
+                                FontSize = b * 1.1,
+                                FontWeight = global::Avalonia.Media.FontWeight.SemiBold,
+                                Foreground = new SolidColorBrush(ink),
+                                TextTrimming = TextTrimming.CharacterEllipsis,
+                                MaxLines = 1,
+                            },
+                        },
+                    },
+                };
+                Grid.SetColumn(cell, col);
+                Grid.SetRow(cell, row);
+                factsGrid.Children.Add(cell);
+            }
+        }
+        var factsBand = new Border
+        {
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            BorderBrush = hairline,
+            Padding = new Thickness(b * 0.9, b * 0.42, b * 0.9, b * 0.42),
+            IsVisible = factCols > 0,
+            Child = factsGrid,
+        };
+
+        // 操作栏
+        var instruction = slots?.Instruction ?? "";
+        var actionInner = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var actionGrid = new Border
+        {
+            Height = actionH,
+            Padding = new Thickness(b * 0.8, 0, b * 0.8, 0),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            BorderBrush = new SolidColorBrush(dark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0)),
+            Child = actionInner,
+        };
+        var instructionText = new TextBlock
+        {
+            Text = instruction,
+            FontSize = bodySize * 1.05,
+            FontWeight = global::Avalonia.Media.FontWeight.Medium,
+            Foreground = new SolidColorBrush(ink, 0.9),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+        };
+        // 主次按钮
+        var ackText = Request.RequireAck ? "知道了" : "关闭";
+        // 对比度
+        var ackInk = 0.299 * accent.R + 0.587 * accent.G + 0.114 * accent.B > 150
+            ? Color.Parse("#1A1A1A")
+            : Colors.White;
+        var ack = new Border
+        {
+            Height = NotificationLayout.Button(b),
+            Padding = new Thickness(b * 1.05, 0, b * 1.05, 0),
+            CornerRadius = new CornerRadius(10),
+            Background = Request.RequireAck
+                ? new SolidColorBrush(accent)
+                : new SolidColorBrush(dark ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(10, 0, 0, 0)),
+            BorderThickness = new Thickness(Request.RequireAck ? 0 : 1),
+            BorderBrush = hairline,
+            VerticalAlignment = VerticalAlignment.Center,
+            Cursor = new Cursor(StandardCursorType.Hand),
+            Child = new TextBlock
+            {
+                Text = ackText,
+                FontSize = bodySize,
+                FontWeight = global::Avalonia.Media.FontWeight.SemiBold,
+                Foreground = new SolidColorBrush(Request.RequireAck ? ackInk : ink, Request.RequireAck ? 1 : 0.78),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+        ack.PointerReleased += (_, _) =>
+        {
+            Acknowledged = true;
+            Close();
+        };
+        Grid.SetColumn(instructionText, 0);
+        Grid.SetColumn(ack, 1);
+        actionInner.Children.Add(instructionText);
+        actionInner.Children.Add(ack);
+
+        // 栅格分区
+        var body = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto,*,Auto") };
+        Grid.SetRow(statusRow, 0);
+        Grid.SetRow(hero, 2);
+        Grid.SetRow(factsBand, 3);
+        Grid.SetRow(actionGrid, 5);
+        body.Children.Add(statusRow);
+        body.Children.Add(hero);
+        body.Children.Add(factsBand);
+        body.Children.Add(actionGrid);
+
+        // 全屏留白
+        body.Margin = new Thickness(b * 1.7, b * 1.2, b * 1.7, b * 1.2);
+        body.MaxWidth = 1760;
+        body.HorizontalAlignment = HorizontalAlignment.Stretch;
+        Content = body;
+    }
+
+    // 整屏覆盖
+    private (PixelRect Px, double Scale, double W, double H) FullMetrics()
+    {
+        var screen = Screens?.Primary;
+        var px = screen?.Bounds ?? new PixelRect(0, 0, 1920, 1080);
+        var scale = screen?.Scaling ?? 1.0;
+        return (px, scale, px.Width / scale, px.Height / scale);
     }
 
     protected override void OnOpenedCustom()
     {
-        var wa = WorkingArea();
-        Position = new PixelPoint(wa.X, wa.Y);
-        Width = wa.Width;
-        Height = wa.Height;
-        MinWidth = wa.Width;
-        MinHeight = wa.Height;
-        MaxWidth = wa.Width;
-        MaxHeight = wa.Height;
+        var (px, scale, sw, sh) = FullMetrics();
+        Position = new PixelPoint(px.X, px.Y);
+        Width = sw;
+        Height = sh;
+        MinWidth = sw;
+        MinHeight = sh;
+        MaxWidth = sw;
+        MaxHeight = sh;
 
-        _ = Task.Delay(TimeSpan.FromSeconds(_durationSeconds)).ContinueWith(_ =>
+        ApplySurface(true);
+        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _clockTimer.Tick += (_, _) =>
         {
-            Dispatcher.UIThread.Post(Close);
-        });
+            if (_clockText is not null)
+            {
+                _clockText.Text = DateTime.Now.ToString("HH:mm:ss");
+            }
+        };
+        _clockTimer.Start();
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                Acknowledged = true;
+                Close();
+            }
+        };
+
+        // 超时兜底
+        var seconds = Request.RequireAck
+            ? Math.Max(300, Request.Duration)
+            : Math.Max(1, Request.Duration);
+        _closeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
+        _closeTimer.Tick += (_, _) => Close();
+        _closeTimer.Start();
+    }
+
+    protected override void OnClosedCustom()
+    {
+        _closeTimer?.Stop();
+        _clockTimer?.Stop();
+        _clockText = null;
     }
 }
 
@@ -480,12 +1068,13 @@ public sealed class FullscreenPopupWindow : NotifPopupWindow
 public sealed class CornerPopupWindow : NotifPopupWindow
 {
     // 纵向堆叠
-    private static int _activeCount;
+    private static readonly List<CornerPopupWindow> Active = [];
 
     private const int AnimMs = 260;
-    private const int MarginPx = 16;
+    private const double MarginDip = 16;
 
     private readonly int _durationSeconds;
+    private double _cardWidth;
     private Border _card = null!;
     private TranslateTransform _translate = null!;
     private DispatcherTimer? _closeTimer;
@@ -495,34 +1084,113 @@ public sealed class CornerPopupWindow : NotifPopupWindow
     public CornerPopupWindow(NotificationRequest request) : base(request, mouseThrough: false)
     {
         _durationSeconds = Math.Clamp(request.Duration, 3, 60);
-        SizeToContent = SizeToContent.WidthAndHeight;
+        SizeToContent = SizeToContent.Height;
     }
 
     protected override void CreateContent(FontWeight weight)
     {
-        var title = new TextBlock
+        var dark = IsDark;
+        var (_, _, sw, sh) = Metrics();
+        var b = BaseFont(sh);
+        _cardWidth = NotificationLayout.CornerWidth(sw, b);
+        var severity = Request.Severity;
+        var accent = NotificationPalette.Severity(severity);
+        var ink = TextColor.ToLowerInvariant() == "#ffffff" && !dark
+            ? Color.Parse("#1A1A1A")
+            : ParseColor(TextColor);
+
+        var headline = string.IsNullOrWhiteSpace(Request.Title) ? Text : Request.Title;
+        var content = Request.Slots?.Subline ?? "";
+        if (string.IsNullOrWhiteSpace(content) && !string.IsNullOrWhiteSpace(Request.Title))
         {
-            Text = Constants.AppName,
-            Foreground = new SolidColorBrush(ParseColor(TextColor)),
-            FontSize = 12,
-            FontWeight = global::Avalonia.Media.FontWeight.Normal,
-            Opacity = 0.55,
+            content = Text;
+        }
+
+        var bar = new Border
+        {
+            Width = 6,
+            Background = new SolidColorBrush(accent),
+            CornerRadius = new CornerRadius(3),
+            Margin = new Thickness(0, b * 0.2, 0, b * 0.2),
         };
-        var body = new TextBlock
+        var icon = new Border
         {
-            Text = Text,
-            Foreground = new SolidColorBrush(ParseColor(TextColor)),
-            FontSize = Math.Clamp(FontSize, 14, 40),
-            FontWeight = weight,
+            Width = b * 1.6,
+            Height = b * 1.6,
+            CornerRadius = new CornerRadius(999),
+            Background = new SolidColorBrush(NotificationPalette.SeveritySurface(severity, dark)),
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = new TextBlock
+            {
+                Text = severity is NotificationSeverity.Critical or NotificationSeverity.Error
+                    ? Glimpseon.UI.AppIcons.Warning
+                    : Glimpseon.UI.AppIcons.Info,
+                FontFamily = Glimpseon.UI.AppIcons.Family,
+                FontSize = b * 0.7,
+                Foreground = new SolidColorBrush(accent),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+
+        var textStack = new StackPanel { Spacing = b * 0.16, VerticalAlignment = VerticalAlignment.Center };
+        textStack.Children.Add(new TextBlock
+        {
+            Text = headline,
+            FontSize = b * 0.8,
+            FontWeight = global::Avalonia.Media.FontWeight.SemiBold,
+            Foreground = new SolidColorBrush(ink),
             TextWrapping = TextWrapping.Wrap,
-            MaxWidth = 380,
+            MaxLines = 2,
+        });
+        if (!string.IsNullOrWhiteSpace(content))
+        {
+            textStack.Children.Add(new TextBlock
+            {
+                Text = content,
+                FontSize = b * 0.7,
+                Foreground = new SolidColorBrush(ink, 0.72),
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 2,
+            });
+        }
+        textStack.Children.Add(new TextBlock
+        {
+            Text = $"{SourceLabel(Request.Source)} · {(Request.CreatedAt == default ? DateTime.Now : Request.CreatedAt):HH:mm}",
+            FontSize = Math.Max(18, b * 0.55),
+            Foreground = new SolidColorBrush(ink, 0.55),
+        });
+
+        var close = Glimpseon.UI.CardTheme.IconButton(
+            Glimpseon.UI.AppIcons.Close, 44, false, () => dark, iconFont: true);
+        close.PointerReleased += (_, e) =>
+        {
+            e.Handled = true;
+            BeginClose();
         };
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("6,Auto,*,Auto") };
+        Grid.SetColumn(bar, 0);
+        Grid.SetColumn(icon, 1);
+        Grid.SetColumn(textStack, 2);
+        Grid.SetColumn(close, 3);
+        icon.Margin = new Thickness(b * 0.5, 0, b * 0.5, 0);
+        textStack.Margin = new Thickness(0, 0, b * 0.4, 0);
+        grid.Children.Add(bar);
+        grid.Children.Add(icon);
+        grid.Children.Add(textStack);
+        grid.Children.Add(close);
+
         _card = new Border
         {
-            Background = MakeBgBrush(BgColor, Math.Min(BgAlpha + 30, 255)),
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(18, 13, 18, 15),
-            Child = new StackPanel { Spacing = 4, Children = { title, body } },
+            Width = _cardWidth,
+            Background = new SolidColorBrush(NotificationPalette.CardLayer(dark)),
+            CornerRadius = new CornerRadius(16),
+            BorderBrush = new SolidColorBrush(dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0)),
+            BorderThickness = new Thickness(1),
+            BoxShadow = BoxShadows.Parse(dark ? "0 12 40 0 #66000000" : "0 12 40 0 #2A000000"),
+            Padding = new Thickness(b * 0.55, b * 0.45, b * 0.35, b * 0.45),
+            Child = grid,
         };
         _translate = new TranslateTransform();
         _card.RenderTransform = _translate;
@@ -532,30 +1200,55 @@ public sealed class CornerPopupWindow : NotifPopupWindow
         PointerReleased += (_, _) => BeginClose();
     }
 
+    public override void UpdateRequest(NotificationRequest request)
+    {
+        base.UpdateRequest(request);
+        if (_card is not null)
+        {
+            _card.Opacity = 1;
+        }
+    }
+
     protected override void OnOpenedCustom()
     {
-        _translate.Y = 48;
+        _translate.Y = 24;
+        Active.Add(this);
         Dispatcher.UIThread.Post(() =>
         {
-            var wa = WorkingArea();
-            var step = (int)Math.Ceiling(Bounds.Height) + 12;
-            var offset = _activeCount * step;
-            _activeCount++;
-            Position = new PixelPoint(
-                wa.Right - (int)Math.Ceiling(Bounds.Width) - MarginPx,
-                wa.Bottom - (int)Math.Ceiling(Bounds.Height) - MarginPx - offset);
+            Relayout();
             PlayTo(1, 0, null);
             _closeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(_durationSeconds) };
             _closeTimer.Tick += (_, _) => BeginClose();
             _closeTimer.Start();
-        });
+        }, DispatcherPriority.Loaded);
     }
 
     protected override void OnClosedCustom()
     {
         _closeTimer?.Stop();
         _animTimer?.Stop();
-        _activeCount = Math.Max(0, _activeCount - 1);
+        Active.Remove(this);
+        Dispatcher.UIThread.Post(() => Active.FirstOrDefault()?.Relayout());
+    }
+
+    // 最新在下
+    private void Relayout()
+    {
+        var (px, scale, _, _) = Metrics();
+        var offset = 0.0;
+        for (var i = Active.Count - 1; i >= 0; i--)
+        {
+            var window = Active[i];
+            if (!window.IsVisible)
+            {
+                continue;
+            }
+            var height = window.Bounds.Height > 1 ? window.Bounds.Height : 96;
+            window.Position = new PixelPoint(
+                px.Right - (int)Math.Ceiling((window.Bounds.Width + MarginDip) * scale),
+                px.Bottom - (int)Math.Ceiling((height + MarginDip + offset) * scale));
+            offset += height + 12;
+        }
     }
 
     private void BeginClose()
@@ -598,6 +1291,9 @@ public sealed class CornerPopupWindow : NotifPopupWindow
 
 public class NotificationManager
 {
+    // TTS 串行
+    private static readonly SemaphoreSlim TtsGate = new(1, 1);
+
     private readonly List<Window> _activeWindows = [];
     private string _ttsVoice = "zh-CN-XiaoxiaoNeural";
     private int _ttsRate = 100;
@@ -605,84 +1301,98 @@ public class NotificationManager
 
     public Action? NotificationFinished { get; set; }
 
-    // 分发通知
+    // 兼容入口
     public void HandleNotification(NotificationRequest data)
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => HandleNotification(data));
+            return;
+        }
+        Show(data);
+    }
+
+    /// <summary>创建窗口</summary>
+    public NotifPopupWindow? Show(NotificationRequest data, Action? finished = null)
     {
         _ttsVoice = data.TtsVoice;
         _ttsRate = data.TtsRate;
         _ttsVolume = data.TtsVolume;
 
-        if (string.IsNullOrEmpty(data.Content))
+        var text = string.IsNullOrWhiteSpace(data.Content) ? data.Slots?.Headline ?? "" : data.Content;
+        if (string.IsNullOrWhiteSpace(text))
         {
             Log.Warning("通知内容为空");
-            return;
+            return null;
         }
 
-        Log.Info($"显示通知: type={data.Type} 时长={data.Duration}s 内容: {data.Content[..Math.Min(40, data.Content.Length)]}");
-        SpeakText(data.Content);
-
-        switch (data.Type)
+        Log.Info($"显示通知: type={data.Type} 时长={data.Duration}s 内容: {text[..Math.Min(40, text.Length)]}");
+        if (data.Type == NotifType.SpeakOnly)
         {
-            case NotifType.Corner:
-                ShowCorner(data);
-                break;
-            case NotifType.Scroll:
-                ShowScroll(data);
-                break;
-            case NotifType.Fullscreen:
-                ShowFullscreen(data);
-                break;
-            default:
-                Log.Warning($"未知通知类型: {data.Type}");
-                break;
+            SpeakText(text);
+            return null;
         }
-    }
-
-    private void ShowScroll(NotificationRequest data)
-    {
-        // 速度档位映射
-        var pxSpeed = 30 + (data.Speed - 1) * 20;
-        Dispatcher.UIThread.Post(() =>
+        if (data.SpeakPolicy != NotificationSpeakPolicy.None || data.TtsVoice != "done")
         {
-            var banner = new ScrollBannerWindow(data, pxSpeed, Config.ScrollBannerBgHeight.Value, Config.ScrollBannerMouseThrough.Value);
-            Log.Info($"横幅速度 {pxSpeed}px/s 时长 {data.Duration}s 背景 {data.BgColor}/{data.BgAlpha} 文字 {data.TextColor}/{data.FontSize}px/字重{data.FontWeight}");
-            Present(banner);
-        });
-    }
+            SpeakText(text);
+        }
 
-    private void ShowFullscreen(NotificationRequest data)
-    {
-        Dispatcher.UIThread.Post(() =>
+        var popup = data.Type switch
         {
-            var popup = new FullscreenPopupWindow(data);
-            Log.Info($"全屏通知 {data.Duration}s 背景 {data.BgColor}/{data.BgAlpha} 文字 {data.TextColor}/{data.FontSize}px/字重{data.FontWeight}");
-            Present(popup);
-        });
-    }
+            NotifType.Scroll => ShowScroll(data),
+            NotifType.Fullscreen => ShowFullscreen(data),
+            NotifType.Corner => ShowCorner(data),
+            _ => null,
+        };
+        if (popup is null)
+        {
+            Log.Warning($"未知通知类型: {data.Type}");
+            return null;
+        }
 
-    private void Present(NotifPopupWindow popup)
-    {
-        // 弹窗关闭时回收并派发下一条
         popup.Finished = () =>
         {
             _activeWindows.Remove(popup);
+            finished?.Invoke();
             OnNotificationFinished();
         };
         _activeWindows.Add(popup);
         popup.Show();
+        return popup;
     }
 
-
-    private void ShowCorner(NotificationRequest data)
+    private NotifPopupWindow ShowScroll(NotificationRequest data)
     {
-        Dispatcher.UIThread.Post(() =>
+        // 速度映射
+        var pxSpeed = 30 + (data.Speed - 1) * 20;
+        var banner = new ScrollBannerWindow(data, pxSpeed, Config.ScrollBannerBgHeight.Value, Config.ScrollBannerMouseThrough.Value);
+        Log.Info($"横幅速度 {pxSpeed}px/s 时长 {data.Duration}s 背景 {data.BgColor}/{data.BgAlpha} 文字 {data.TextColor}/{data.FontSize}px/字重{data.FontWeight}");
+        return banner;
+    }
+
+    private NotifPopupWindow ShowFullscreen(NotificationRequest data)
+    {
+        // 隐藏悬浮球
+        var ball = Glimpseon.UI.FloatingBallWindow.Instance;
+        var restoreBall = ball?.IsVisible == true;
+        if (restoreBall)
         {
-            var popup = new CornerPopupWindow(data);
-            Log.Info($"右下角弹窗 时长 {data.Duration}s 背景 {data.BgColor}/{data.BgAlpha} 文字 {data.TextColor}/{data.FontSize}px 内容: {data.Content[..Math.Min(40, data.Content.Length)]}");
-            popup.Finished = () => _activeWindows.Remove(popup);
-            _activeWindows.Add(popup);
-            popup.Show();
-        });
+            ball!.Hide();
+        }
+        var popup = new FullscreenPopupWindow(data);
+        if (restoreBall)
+        {
+            popup.Closed += (_, _) => ball!.Show();
+        }
+        Log.Info($"全屏通知 {data.Duration}s 背景 {data.BgColor}/{data.BgAlpha} 文字 {data.TextColor}/{data.FontSize}px/字重{data.FontWeight}");
+        return popup;
+    }
+
+    private NotifPopupWindow ShowCorner(NotificationRequest data)
+    {
+        var popup = new CornerPopupWindow(data);
+        Log.Info($"右下角弹窗 时长 {data.Duration}s 背景 {data.BgColor}/{data.BgAlpha} 文字 {data.TextColor}/{data.FontSize}px 内容: {(data.Content.Length > 0 ? data.Content : data.Slots?.Headline ?? "")}");
+        return popup;
     }
 
     private void OnNotificationFinished()
@@ -691,6 +1401,31 @@ public class NotificationManager
     }
 
     //  TTS
+
+    // 本地 TTS
+    private static bool TrySpeakLocal(string text)
+    {
+        try
+        {
+            var type = Type.GetTypeFromProgID("SAPI.SpVoice");
+            if (type is null)
+            {
+                return false;
+            }
+            var voice = Activator.CreateInstance(type);
+            if (voice is null)
+            {
+                return false;
+            }
+            type.InvokeMember("Speak", System.Reflection.BindingFlags.InvokeMethod, null, voice, [text, 0]);
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log.Debug($"[TTS] 本地语音不可用: {e.Message}");
+            return false;
+        }
+    }
 
     private static void FormatTtsPercent(int value, out string formatted)
     {
@@ -705,6 +1440,11 @@ public class NotificationManager
             Log.Info("TTS 已禁用");
             return;
         }
+        // SAPI 数字
+        if (text.Length is > 0 and <= 4 && text.All(char.IsDigit) && TrySpeakLocal(text))
+        {
+            return;
+        }
         FormatTtsPercent(_ttsRate, out var rate);
         FormatTtsPercent(_ttsVolume, out var volume);
         Log.Info($"TTS 合成 voice={_ttsVoice} rate={rate} volume={volume}");
@@ -712,6 +1452,7 @@ public class NotificationManager
         var voice = _ttsVoice;
         _ = Task.Run(async () =>
         {
+            await TtsGate.WaitAsync();
             var tempDir = Path.GetTempPath();
             var textFile = Path.Combine(tempDir, $"tts_text_{Guid.NewGuid().ToString("N")[..8]}.txt");
             var tempFile = Path.Combine(tempDir, $"tts_{Guid.NewGuid().ToString("N")[..8]}.mp3");
@@ -739,7 +1480,7 @@ public class NotificationManager
                     return;
                 }
                 Log.Debug($"TTS 已合成 {text.Length}字符 {tempFile}");
-                await Dispatcher.UIThread.InvokeAsync(() => PlayAudio(tempFile));
+                await PlayAudioAsync(tempFile);
             }
             catch (Exception e)
             {
@@ -749,6 +1490,7 @@ public class NotificationManager
             finally
             {
                 TryDelete(textFile);
+                TtsGate.Release();
             }
         });
     }
@@ -799,34 +1541,45 @@ public class NotificationManager
     private Windows.Media.Playback.MediaPlayer? _player;
     private string _currentAudioFile = "";
 
-    // 播放 TTS
-    private void PlayAudio(string filePath)
+    // 串行播放
+    private Task PlayAudioAsync(string filePath)
     {
-        try
+        var completion = new TaskCompletionSource();
+        Dispatcher.UIThread.Post(() =>
         {
-            StopPlayer();
-            if (_currentAudioFile.Length > 0 && File.Exists(_currentAudioFile))
+            try
             {
-                TryDelete(_currentAudioFile);
-            }
-            _currentAudioFile = filePath;
+                StopPlayer();
+                if (_currentAudioFile.Length > 0 && File.Exists(_currentAudioFile))
+                {
+                    TryDelete(_currentAudioFile);
+                }
+                _currentAudioFile = filePath;
 
-            _player = new Windows.Media.Playback.MediaPlayer();
-            _player.MediaEnded += (_, _) => Dispatcher.UIThread.Post(OffAudio);
-            _player.MediaFailed += (_, args) =>
+                _player = new Windows.Media.Playback.MediaPlayer();
+                _player.MediaEnded += (_, _) =>
+                {
+                    completion.TrySetResult();
+                    OffAudio();
+                };
+                _player.MediaFailed += (_, args) =>
+                {
+                    Log.Error($"播放失败: {args.ErrorMessage}");
+                    completion.TrySetResult();
+                    OffAudio();
+                };
+                _player.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(filePath));
+                Log.Info($"播放 TTS {filePath}");
+                _player.Play();
+            }
+            catch (Exception e)
             {
-                Log.Error($"播放失败: {args.ErrorMessage}");
-                Dispatcher.UIThread.Post(OffAudio);
-            };
-            _player.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(filePath));
-            Log.Info($"播放 TTS {filePath}");
-            _player.Play();
-        }
-        catch (Exception e)
-        {
-            Log.Error($"播放失败: {e.Message}");
-            OffAudio();
-        }
+                Log.Error($"播放失败: {e.Message}");
+                completion.TrySetResult();
+                OffAudio();
+            }
+        });
+        return completion.Task;
     }
 
     // 关闭播放 清理临时文件

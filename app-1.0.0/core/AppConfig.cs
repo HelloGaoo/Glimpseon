@@ -543,6 +543,11 @@ public static class Config
 
     // Notification
     public static readonly ConfigItem<bool> NotificationSyncBoard = new("Notification", "SyncToBoard", false);
+    public static readonly ConfigItem<int> NotificationMaxActive = new("Notification", "MaxActive", 4, min: 1, max: 8);
+    public static readonly ConfigItem<int> NotificationHistoryLimit = new("Notification", "HistoryLimit", 200, min: 50, max: 1000);
+    public static readonly ConfigItem<int> NotificationSourceRateLimit = new("Notification", "SourceRateLimit", 20, min: 0, max: 200);
+    public static readonly ConfigItem<string> NotificationDistance = new("Notification", "Distance", "classroom",
+        options: new string?[] { "near", "classroom", "far" });
     public static readonly ConfigItem<bool> StorageFullNotify = new("Notification", "StorageFullNotify", true);
     public static readonly ConfigItem<int> StorageFullThreshold = new("Notification", "StorageFullThreshold", 10, min: 5, max: 50);
     public static readonly ConfigItem<bool> ResourceMemoryNotify = new("Notification", "MemoryNotify", true);

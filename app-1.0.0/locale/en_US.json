@@ -640,7 +640,10 @@
       "install_from_local": "Install from file…",
       "open_plugins_folder": "Open plugins folder…",
       "busy": "Downloading another plugin",
-      "market_downloading_unknown": "Downloading…"
+      "market_downloading_unknown": "Downloading…",
+      "tab_docs": "Documentation",
+      "tab_config": "Settings",
+      "no_config": "This plugin has no configurable options"
     },
     "reminder": "Reminders",
     "privacy": "Privacy",
@@ -881,7 +884,19 @@
     "fold_advanced": "Advanced",
     "fold_detail": "Details",
     "fold_log_options": "Log options",
-    "week_start_not_set": "No start date yet"
+    "week_start_not_set": "No start date yet",
+    "group_notify": "Notifications",
+    "notify_distance": "Viewing distance",
+    "notify_distance_desc": "Scales notification text for back-row distance",
+    "notify_max": "Max on screen",
+    "notify_max_desc": "Maximum simultaneous notifications",
+    "notify_rate": "Source rate limit",
+    "notify_rate_desc": "Max per source per minute",
+    "notify_board": "Sync to board",
+    "notify_board_desc": "Write Error and above to the announcement board",
+    "notify_near": "Near 3 m",
+    "notify_mid": "Classroom",
+    "notify_far": "Far 10 m"
   },
   "weather": {
     "high": "High",

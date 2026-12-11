@@ -159,6 +159,9 @@ public abstract class GlimpseonPlugin
     public PluginContext Context { get; internal set; } = null!;
     public abstract void OnLoad();
     public virtual void OnUnload() { }
+
+    /// <summary>插件命令</summary>
+    public virtual void OnCommand(string command, JsonObject? args) { }
 }
 
 public sealed class PluginContext
@@ -275,15 +278,9 @@ public sealed class PluginContext
 
     // 通知
 
-    private static readonly NotificationManager NotifManager = new();
-    private static readonly TimeSpan NotifyMinInterval = TimeSpan.FromMilliseconds(500);
-    private static readonly TimeSpan NotifyDedupeWindow = TimeSpan.FromSeconds(3);
-    private readonly object _notifyLock = new();
-    private DateTime _lastNotifyAt = DateTime.MinValue;
-    private string _lastNotifyContent = "";
-
     /// <summary>弹通知 style: corner/scroll/fullscreen</summary>
     /// <param name="speak">是否朗读</param>
+    [Obsolete("改用 Notify(NotificationRequest)")]
     public void ShowNotification(string content, int durationSeconds = 5, string style = "corner", bool speak = false)
     {
         content = (content ?? "").Trim();
@@ -292,41 +289,52 @@ public sealed class PluginContext
             LogWarning("通知内容为空 跳过");
             return;
         }
-        var now = AppUtils.PreciseNow();
-        lock (_notifyLock)
-        {
-            if (now - _lastNotifyAt < NotifyMinInterval)
-            {
-                LogWarning("通知过于频繁 已丢弃");
-                return;
-            }
-            if (content == _lastNotifyContent && now - _lastNotifyAt < NotifyDedupeWindow)
-            {
-                return;
-            }
-            _lastNotifyAt = now;
-            _lastNotifyContent = content;
-        }
         var type = (style ?? "").Trim().ToLowerInvariant() switch
         {
             NotifType.Scroll => NotifType.Scroll,
             NotifType.Fullscreen => NotifType.Fullscreen,
             _ => NotifType.Corner,
         };
-        NotifManager.HandleNotification(new NotificationRequest
+        NotificationCenter.Instance.Submit(new NotificationRequest
         {
             Type = type,
+            Title = content,
             Content = content,
+            Source = $"plugin:{Id}",
+            SourceId = Id,
+            Channel = "default",
+            Severity = type switch
+            {
+                NotifType.Fullscreen => NotificationSeverity.Critical,
+                NotifType.Scroll => NotificationSeverity.Warning,
+                _ => NotificationSeverity.Info,
+            },
+            Priority = type == NotifType.Fullscreen ? NotificationPriority.High : NotificationPriority.Normal,
             Duration = Math.Clamp(durationSeconds, 1, 120),
-            // "done" = 关闭 TTS
+            // 关闭 TTS
             TtsVoice = speak ? "zh-CN-XiaoxiaoNeural" : "done",
+            SpeakPolicy = speak ? NotificationSpeakPolicy.Once : NotificationSpeakPolicy.None,
+            Slots = new NotificationSlots { Headline = content },
         });
-        // 按配置同步到公告板
+        // 公告板
         if (Config.NotificationSyncBoard.Value)
         {
             Announcements.Append(content);
         }
     }
+
+    /// <summary>发送通知</summary>
+    public string Notify(NotificationRequest request)
+    {
+        var source = string.IsNullOrWhiteSpace(request.Source) ? $"plugin:{Id}" : request.Source;
+        return NotificationCenter.Instance.Submit(request with { Source = source, SourceId = Id });
+    }
+
+    public bool UpdateNotification(string id, NotificationRequest patch) =>
+        NotificationCenter.Instance.Update(id, patch);
+
+    public bool CancelNotification(string id) =>
+        NotificationCenter.Instance.Cancel(id, "插件取消");
 }
 
 public enum PluginLoadStatus
@@ -606,6 +614,32 @@ public static class PluginService
 
     /// <summary>已扫描插件 按目录名序</summary>
     public static IReadOnlyList<LoadedPlugin> Plugins => PluginList;
+
+    /// <summary>下发命令</summary>
+    public static bool SendCommand(string pluginId, string command, JsonObject? args = null)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId) || string.IsNullOrWhiteSpace(command))
+        {
+            return false;
+        }
+        var plugin = PluginList.FirstOrDefault(x => string.Equals(x.Manifest.Id, pluginId, StringComparison.Ordinal));
+        if (plugin is null || plugin.Status != PluginLoadStatus.Loaded || plugin.Instance is not { } instance)
+        {
+            Log.Warning($"[插件] 命令未送达 {pluginId}:{command} (插件未加载)");
+            return false;
+        }
+        try
+        {
+            instance.OnCommand(command, args);
+            Log.Debug($"[插件] 已下发命令 {pluginId}:{command}");
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log.Error($"[插件] 命令执行失败 {pluginId}:{command} {e.GetType().Name}: {e.Message}");
+            return false;
+        }
+    }
 
     /// <summary>插件组件定义</summary>
     public static IReadOnlyList<ComponentDefinition> PluginComponentDefinitions => ComponentDefinitions;

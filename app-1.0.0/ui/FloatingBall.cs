@@ -40,6 +40,9 @@ namespace Glimpseon.UI;
 
 public class FloatingBallWindow : Window
 {
+    /// <summary>悬浮球实例</summary>
+    public static FloatingBallWindow? Instance { get; private set; }
+
     private const double WinW = 576;       // 展开画布宽
     private const double CollapsedW = 96;  // 收起画布宽
     private const double CanvasH = 96;
@@ -369,6 +372,14 @@ public class FloatingBallWindow : Window
 
     public FloatingBallWindow()
     {
+        Instance = this;
+        Closed += (_, _) =>
+        {
+            if (ReferenceEquals(Instance, this))
+            {
+                Instance = null;
+            }
+        };
         _accent = Common.ParseAccentColor(Config.ThemeColor.Value);
 
         // 无边框透明置顶

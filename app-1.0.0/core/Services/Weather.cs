@@ -343,6 +343,39 @@ public sealed class RegionDatabase
         return names;
     }
 
+    // 全量地区
+    public List<(int Id, string Name, double Lon, double Lat)> All()
+    {
+        var list = new List<(int, string, double, double)>();
+        try
+        {
+            if (!File.Exists(_dbPath))
+            {
+                Log.Warning($"地区数据库文件不存在 {_dbPath}");
+                return list;
+            }
+            using var conn = new SqliteConnection($"Data Source={_dbPath}");
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT id, name, longitude, latitude FROM regions";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3))
+                {
+                    continue;
+                }
+                list.Add((reader.GetInt32(0), reader.GetString(1), reader.GetDouble(2), reader.GetDouble(3)));
+            }
+            Log.Debug($"地区库全量读取 {list.Count} 条");
+        }
+        catch (Exception e)
+        {
+            Log.Error($"读取地区库失败 {e.Message}");
+        }
+        return list;
+    }
+
     public (double? Lon, double? Lat) GetCoordinates(string regionName)
     {
         try

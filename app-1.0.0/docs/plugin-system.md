@@ -166,6 +166,9 @@ public abstract class GlimpseonPlugin
     public PluginContext Context { get; internal set; } = null!;
     public abstract void OnLoad();
     public virtual void OnUnload() { }
+
+    // 设置页动作按钮下发的命令 (UI 线程调用 实现方须立即返回 耗时工作转后台)
+    public virtual void OnCommand(string command, JsonObject? args) { }
 }
 ```
 
@@ -185,7 +188,10 @@ public abstract class GlimpseonPlugin
 | RegisterComponent | void(ComponentDefinition, Func&lt;JsonElement?, Control&gt;) | 注册主界面组件定义与真身工厂 |
 | RegisterScheduleProvider | void(string name, Func&lt;List&lt;ScheduleRow&gt;&gt;) | 注册课表数据提供者 (可注册多个) |
 | PushAnnouncement | void(string text) | 经 Announcements.Append 追加公告 (线程安全) |
-| ShowNotification | void(string content, int durationSeconds = 5, string style = "corner", bool speak = false) | 弹通知; 默认不朗读; 500ms 内多条会被丢弃; 只有用户开启"同步到公告板"才落盘 |
+| ShowNotification | void(string content, int durationSeconds = 5, string style = "corner", bool speak = false) | 兼容保留; 内部转 NotificationCenter; 限流与去重由中心统一执行; 只有用户开启"同步到公告板"才落盘 |
+| Notify | string(NotificationRequest) | 结构化提交通知 返回 Id |
+| UpdateNotification | bool(string id, NotificationRequest patch) | 就地刷新倒计时或进度 |
+| CancelNotification | bool(string id) | 取消未展示或正在展示的通知 |
 | Subscribe* / Get* | — | 事件订阅与状态拉取 (见下) |
 
 约束
@@ -343,7 +349,7 @@ UI 接线 (ScheduleWindow 档案浮层来源下拉)
 ### 8.3 公告通知
 
 - PluginContext.PushAnnouncement > `Announcements.Append(text)` (core/Notifications.cs) 线程安全 (内部加锁 + Changed 事件切回 UI 线程)
-- PluginContext.ShowNotification > 独立的 NotificationManager 实例, 默认**不朗读** (speak 显式开启), 500ms 内多条丢弃, 同一内容 3s 内去重; 只有 Config.NotificationSyncBoard 打开时才写入公告板
+- PluginContext.ShowNotification > 转 NotificationCenter 统一队列; 默认**不朗读** (speak 显式开启); 限流为每来源每分钟 20 条、3 秒去重, Emergency 豁免; 只有 Config.NotificationSyncBoard 打开时才写入公告板
 
 ### 8.4 私有配置与日志
 
@@ -438,9 +444,23 @@ UI 接线 (ScheduleWindow 档案浮层来源下拉)
 搜索框 + 工具行 (市场/已安装 TabStrip + 刷新 + "...")
 左栏列表 / 右栏详情 (两栏各自滚动):
   条目 = 图标48 + 名称/描述 + 状态徽标(右上) + 操作(右下: 更新/卸载/启停 或 安装)
-  详情 = 图标60 + 名称 + 元信息(版本|主页|作者) + 下载进度 + README
+  详情 = 图标60 + 名称 + 元信息(版本|主页|作者) + 下载进度 + TabControl(文档 | 配置)
+  文档页 = README 渲染; 配置页 = 按 config.json 字段自动生成控件
   市场未就绪 = 骨架条; 索引失败 = 网络错误 + 重试
 ```
+
+配置页规则：
+
+- 字段来源是插件目录 `config.json`；同名 `config.schema.json` 存在时按 schema 渲染分组、标签、说明、范围、步进、单位、数值格式与联动，缺失时退回按字段类型自动生成。
+- schema 结构：`groups[]`（`title` + `fields[]`，或 `status: true` 表示该组渲染运行状态）与 `fields{}`（`label` / `desc` / `type` / `min` / `max` / `step` / `format` / `unit` / `default` / `enabledWhen`）。
+- 类型分流：`bool` → `ToggleSwitch`；`number` → `NumericUpDown`（宽 168，用 `format` 控制小数位）；`action` → `Button`（点击向插件下发命令）；其余 → `TextBox`（失焦提交）。
+- `action` 字段不写 `config.json`，schema 声明 `command`（命令名）、`buttonText` / `activeText`（空闲与激活文案）、`activeStatusKey`（读 `status.json` 中该布尔键为 true 时切换为激活文案，按钮旁每 1 秒刷新）；点击走 `PluginService.SendCommand(pluginId, command)` → 插件 `OnCommand`，插件未加载时按钮禁用。
+- `default` 用于 schema 声明但 config 缺失的新字段，首次进配置页即补写并落盘，避免控件显示 0。
+- `enabledWhen` 指向另一个布尔字段，绑定为「该开关关闭时本控件禁用」。
+- config 中存在但 schema 未声明的键归入「其他」分组，不静默丢弃。
+- 改动即时写回 `config.json`（缩进 2），写入失败只记 `Log.Warning`，不弹窗。
+- 配置页顶部固定渲染一段免责声明与「重启生效」提示；分组标题之间留 14 DIP 上边距，行间 1px 分隔线。
+- `status: true` 的分组读插件目录 `status.json`，2 列最多 6 项（`state` / `position` / `pollAt` / `lastEvent` / `lastError` / `testActive`），布尔值显示是/否，页面打开期间每 2 秒刷新，文件缺失显示「插件尚未上报」。
 
 - 市场数据首次切入分区时拉取 切走不销毁 返回不重拉 (手动刷新除外; stale 缓存会再拉)
 - 回源 (manifest/README/图标) 在页面可见后并发进行, 单插件最多 3 次 (1.5s/3s 退避), 404 不再重试; 结束后未拿到的条目不再显示骨架
@@ -450,6 +470,18 @@ UI 接线 (ScheduleWindow 档案浮层来源下拉)
 - 图标分配: Shop 页签与市场占位 / Download 导入与安装 / Folder 打开目录 / Dismiss 卸载 / Sync 刷新与更新
 
 ## 12 locale 词条 (settings.plugins.*)
+
+### 直达入口 (验证与演示)
+
+启动时按序生效，任意组合，正常启动不受影响：
+
+| 入口 | 作用 |
+| --- | --- |
+| `--settings` | 打开设置并停在插件页 |
+| `GLIMPSEON_START_PAGE=<tag>` | 打开设置并切到指定页（general / time / appearance / weather / ai / maintenance / plugins） |
+| `GLIMPSEON_START_PLUGIN=<id>` | 插件页切到"已安装"并选中该插件，用于直看文档与配置两栏 |
+
+页面切换排到 `DispatcherPriority.Loaded`，等默认导航完成后再覆盖，否则会被初始导航打回。
 
 zh_CN 基准 (zh_TW/en_US 键集完全一致, 新增/删除词条三语同步)
 

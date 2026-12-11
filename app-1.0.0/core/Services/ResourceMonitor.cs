@@ -108,14 +108,19 @@ public static class ResourceMonitor
             Dispatcher.UIThread.Post(() =>
             {
                 var (bg, fg) = NotifPalette.FollowTheme();
-                new NotificationManager().HandleNotification(new NotificationRequest
+                NotificationCenter.Instance.Submit(new NotificationRequest
                 {
                     Type = NotifType.Corner,
+                    Title = content,
                     Content = content,
+                    Source = "system",
+                    Channel = "resource",
+                    Severity = NotificationSeverity.Warning,
                     Duration = NotifyDurationSeconds,
                     BgColor = bg,
                     TextColor = fg,
                     TtsVoice = "done",
+                    Slots = new NotificationSlots { Headline = content },
                 });
             });
             Log.Info($"[资源] {kind} 提醒 阈值{threshold}% 当前{percent:F0}%");

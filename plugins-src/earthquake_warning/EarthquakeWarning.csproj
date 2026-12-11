@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>EarthquakeWarning</AssemblyName>
+    <RootNamespace>EarthquakeWarning</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Plugin.cs" />
+    <ProjectReference Include="..\..\app-1.0.0\GlimpseonMain.csproj">
+      <Private>false</Private>
+    </ProjectReference>
+  </ItemGroup>
+
+  <!-- 构建后直接部署到插件目录 -->
+  <Target Name="DeployPlugin" AfterTargets="Build">
+    <MakeDir Directories="$(MSBuildThisFileDirectory)..\..\data\plugins\com.hellogaaoo.earthquake" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MSBuildThisFileDirectory)..\..\data\plugins\com.hellogaaoo.earthquake" />
+  </Target>
+
+</Project>

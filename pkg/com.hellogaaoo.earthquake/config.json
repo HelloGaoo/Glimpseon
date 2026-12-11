@@ -1,0 +1,7 @@
+{
+  "intensityThreshold": 3.0,
+  "speakEnabled": true,
+  "speakThreshold": 4.0,
+  "pollSeconds": 1,
+  "instruction": "请就近躲避，保护头部"
+}

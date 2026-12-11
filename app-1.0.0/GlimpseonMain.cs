@@ -191,6 +191,7 @@ internal static class GlimpseonMain
         splash.UpdateStatus(AppUtils.Tr("splash.loading_plugins"));
         splash.SetProgress(60);
         await Task.Delay(60);
+        // 通知中心 启动即载入历史
         PluginService.InitializePlugins();
         StartPluginEventTicker();
 
@@ -267,6 +268,21 @@ internal static class GlimpseonMain
         window.Show();
         window.WindowState = WindowState.Maximized;
         window.SwitchToHome();
+
+        // 直达设置页
+        var startPage = Environment.GetCommandLineArgs().Contains("--settings")
+            ? "plugins"
+            : Environment.GetEnvironmentVariable("GLIMPSEON_START_PAGE");
+        if (!string.IsNullOrWhiteSpace(startPage))
+        {
+            var settings = window.OpenSettingsWindow();
+            settings.ShowPage(startPage);
+            var pluginId = Environment.GetEnvironmentVariable("GLIMPSEON_START_PLUGIN");
+            if (!string.IsNullOrWhiteSpace(pluginId))
+            {
+                settings.ShowInstalledPlugin(pluginId);
+            }
+        }
 
         new FloatingBallWindow().Show();
 

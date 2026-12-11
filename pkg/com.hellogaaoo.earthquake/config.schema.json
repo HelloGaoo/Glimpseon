@@ -1,0 +1,81 @@
+{
+  "groups": [
+    {
+      "title": "运行状态",
+      "status": true
+    },
+    {
+      "title": "预警",
+      "fields": [
+        "intensityThreshold",
+        "instruction",
+        "speakEnabled",
+        "speakThreshold"
+      ]
+    },
+    {
+      "title": "演练与数据",
+      "fields": [
+        "testAlert",
+        "pollSeconds"
+      ]
+    }
+  ],
+  "fields": {
+    "testAlert": {
+      "label": "地震演练",
+      "desc": "播放随机地震。",
+      "type": "action",
+      "command": "test.alert",
+      "buttonText": "开始演练",
+      "activeText": "结束演练",
+      "activeStatusKey": "testActive"
+    },
+    "intensityThreshold": {
+      "label": "烈度阈值",
+      "desc": "本地预估烈度达到该值时触发提醒。",
+      "type": "number",
+      "min": 0,
+      "max": 12,
+      "step": 0.1,
+      "format": "0.0",
+      "unit": "度",
+      "default": 3.0
+    },
+    "speakEnabled": {
+      "label": "语音播报",
+      "desc": "播报震中、震级与预计到达时间。",
+      "type": "bool",
+      "default": true
+    },
+    "speakThreshold": {
+      "label": "播报阈值",
+      "desc": "真实预警语音播报的最低烈度。",
+      "type": "number",
+      "min": 0,
+      "max": 12,
+      "step": 0.1,
+      "format": "0.0",
+      "unit": "度",
+      "enabledWhen": "speakEnabled",
+      "default": 4.0
+    },
+    "pollSeconds": {
+      "label": "查询间隔",
+      "desc": "数据查询周期。",
+      "type": "number",
+      "min": 1,
+      "max": 10,
+      "step": 1,
+      "format": "0",
+      "unit": "秒",
+      "default": 1
+    },
+    "instruction": {
+      "label": "避险提示",
+      "desc": "预警画面底部的提示语。",
+      "type": "text",
+      "default": "请就近躲避，保护头部"
+    }
+  }
+}

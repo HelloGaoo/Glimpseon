@@ -640,7 +640,10 @@
       "install_from_local": "从本地安装…",
       "open_plugins_folder": "打开插件文件夹…",
       "busy": "正在下载其他插件",
-      "market_downloading_unknown": "下载中…"
+      "market_downloading_unknown": "下载中…",
+      "tab_docs": "文档",
+      "tab_config": "配置",
+      "no_config": "该插件没有可配置项"
     },
     "reminder": "提醒",
     "privacy": "隐私",
@@ -881,7 +884,19 @@
     "fold_advanced": "高级",
     "fold_detail": "自定义细节",
     "fold_log_options": "日志选项",
-    "week_start_not_set": "尚未设置开学日期"
+    "week_start_not_set": "尚未设置开学日期",
+    "group_notify": "通知",
+    "notify_distance": "观看距离",
+    "notify_distance_desc": "通知字号按教室后排距离放大",
+    "notify_max": "同屏通知数",
+    "notify_max_desc": "同时展示的通知上限",
+    "notify_rate": "来源限流",
+    "notify_rate_desc": "每个来源每分钟最多条数",
+    "notify_board": "同步到公告板",
+    "notify_board_desc": "错误级以上通知写入公告板",
+    "notify_near": "近 3 米",
+    "notify_mid": "标准教室",
+    "notify_far": "远 10 米"
   },
   "weather": {
     "high": "最高",

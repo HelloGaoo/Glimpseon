@@ -647,10 +647,11 @@ public partial class MainWindow : GlimpseonWindow
         base.OnClosing(e);
     }
 
-    public void OpenSettingsWindow()
+    public SettingsWindow OpenSettingsWindow()
     {
         var settings = new SettingsWindow();
         settings.Show(this);
+        return settings;
     }
 
     public void OpenScheduleWindow()

@@ -640,7 +640,10 @@
       "install_from_local": "從本機安裝…",
       "open_plugins_folder": "開啟外掛資料夾…",
       "busy": "正在下載其他外掛",
-      "market_downloading_unknown": "下載中…"
+      "market_downloading_unknown": "下載中…",
+      "tab_docs": "文件",
+      "tab_config": "設定",
+      "no_config": "此外掛沒有可設定項目"
     },
     "reminder": "提醒",
     "privacy": "隱私",
@@ -881,7 +884,19 @@
     "fold_advanced": "進階",
     "fold_detail": "自訂細節",
     "fold_log_options": "日誌選項",
-    "week_start_not_set": "尚未設定開學日期"
+    "week_start_not_set": "尚未設定開學日期",
+    "group_notify": "通知",
+    "notify_distance": "觀看距離",
+    "notify_distance_desc": "通知字號按教室後排距離放大",
+    "notify_max": "同屏通知數",
+    "notify_max_desc": "同時展示的通知上限",
+    "notify_rate": "來源限流",
+    "notify_rate_desc": "每個來源每分鐘最多條數",
+    "notify_board": "同步到公告欄",
+    "notify_board_desc": "錯誤級以上通知寫入公告欄",
+    "notify_near": "近 3 公尺",
+    "notify_mid": "標準教室",
+    "notify_far": "遠 10 公尺"
   },
   "weather": {
     "high": "最高",

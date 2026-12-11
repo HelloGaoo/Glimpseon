@@ -515,7 +515,39 @@ public partial class SettingsWindow : GlimpseonWindow
         _pages["plugins"] = BuildPluginsPage();
     }
 
-    /// <summary>重建全部页面(重置/导入配置后) 并切回当前页</summary>
+    /// <summary>直达页面</summary>
+    public void ShowPage(string tag)
+    {
+        void Apply()
+        {
+            if (_navFrame is not null && _pages.TryGetValue(tag, out var page))
+            {
+                _currentTag = tag;
+                _navFrame.NavigateFromObject(page, new FAFrameNavigationOptions());
+            }
+        }
+        // 延迟切换
+        Dispatcher.UIThread.Post(Apply, DispatcherPriority.Background);
+    }
+
+    /// <summary>直达插件</summary>
+    public void ShowInstalledPlugin(string? pluginId)
+    {
+        void Apply()
+        {
+            if (_pluginsTabStrip is not null && _pluginsInstalledTab is not null)
+            {
+                _pluginsTabStrip.SelectedItem = _pluginsInstalledTab;
+            }
+            if (!string.IsNullOrEmpty(pluginId) && PluginCatalog.Find(pluginId) is { } info)
+            {
+                SelectLocalPlugin(info);
+            }
+        }
+        Dispatcher.UIThread.Post(Apply, DispatcherPriority.Background);
+    }
+
+    /// <summary>重建页面</summary>
     private void RebuildPages()
     {
         BuildPages();
@@ -551,6 +583,22 @@ public partial class SettingsWindow : GlimpseonWindow
     private Control BuildGeneralPage()
     {
         var stack = MakePageStack();
+
+        stack.Children.Add(SectionHeader(AppIcons.Bell, Tr("settings.group_notify")));
+        stack.Children.Add(CardCombo(FASymbol.Alert, Tr("settings.notify_distance"), Tr("settings.notify_distance_desc"),
+            Config.NotificationDistance,
+            new (string, string)[]
+            {
+                (Tr("settings.notify_near"), "near"),
+                (Tr("settings.notify_mid"), "classroom"),
+                (Tr("settings.notify_far"), "far"),
+            }));
+        stack.Children.Add(CardSpin("E8A1", Tr("settings.notify_max"), Tr("settings.notify_max_desc"),
+            Config.NotificationMaxActive, 1, 8));
+        stack.Children.Add(CardSpin("E7BA", Tr("settings.notify_rate"), Tr("settings.notify_rate_desc"),
+            Config.NotificationSourceRateLimit, 0, 200));
+        stack.Children.Add(CardSwitch(FASymbol.Alert, Tr("settings.notify_board"), Tr("settings.notify_board_desc"),
+            Config.NotificationSyncBoard));
 
         stack.Children.Add(SectionHeader(AppIcons.Power, Tr("settings.group_startup"), true));
         stack.Children.Add(CardSwitch(FASymbol.Play, Tr("wizard.auto_start"), Tr("wizard.auto_start_desc"), Config.AutoStart));
@@ -2341,6 +2389,8 @@ public partial class SettingsWindow : GlimpseonWindow
     private Panel? _pluginsDetailHost;
     private string? _selectedLocalId;
     private string? _selectedMarketId;
+    private Avalonia.Controls.Primitives.TabStrip? _pluginsTabStrip;
+    private Avalonia.Controls.Primitives.TabStripItem? _pluginsInstalledTab;
 
     private readonly Dictionary<string, PluginListItemUi> _localItems = new();
     private readonly Dictionary<string, PluginListItemUi> _marketItems = new();
@@ -2425,6 +2475,8 @@ public partial class SettingsWindow : GlimpseonWindow
         tabStrip.Items.Add(installedTab);
         tabStrip.SelectedItem = marketTab;
         _isMarketTab = true;
+        _pluginsTabStrip = tabStrip;
+        _pluginsInstalledTab = installedTab;
         tabStrip.SelectionChanged += (_, _) =>
         {
             _isMarketTab = tabStrip.SelectedItem == marketTab;
@@ -2972,6 +3024,488 @@ public partial class SettingsWindow : GlimpseonWindow
         RenderPluginDetail(info, true);
     }
 
+    // 配置渲染
+    private Control? BuildPluginConfigCard(PluginInfo info)
+    {
+        var dir = info.Local?.Directory;
+        if (string.IsNullOrEmpty(dir))
+        {
+            return null;
+        }
+        var path = System.IO.Path.Combine(dir, "config.json");
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+        System.Text.Json.Nodes.JsonObject config;
+        try
+        {
+            config = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))
+                as System.Text.Json.Nodes.JsonObject
+                ?? new System.Text.Json.Nodes.JsonObject();
+        }
+        catch
+        {
+            return null;
+        }
+
+        void Save()
+        {
+            try
+            {
+                var temp = path + ".tmp";
+                File.WriteAllText(temp, config.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                File.Move(temp, path, true);
+            }
+            catch (Exception e)
+            {
+                Log.Warning($"[插件] 配置写入失败 {path}: {e.Message}");
+            }
+        }
+
+        var rows = new StackPanel { Spacing = 0 };
+        // 免责声明
+        rows.Children.Add(new Border
+        {
+            Background = new SolidColorBrush(Colors.Gray, 0.1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(2, 0, 2, 8),
+            Child = new TextBlock
+            {
+                Text = "数据来自小米地震预警接口。本插件仅用于教学演示，不保证预警的准确性、完整性与时效性，不构成避险建议，不可替代官方预警；正式预警请以中国地震台网发布为准。",
+                FontSize = 11,
+                Opacity = 0.7,
+                TextWrapping = TextWrapping.Wrap,
+            },
+        });
+        rows.Children.Add(new TextBlock
+        {
+            Text = "修改后需重启插件或应用生效",
+            FontSize = 12,
+            Opacity = 0.55,
+            Margin = new Thickness(2, 0, 0, 4),
+        });
+
+        var editors = new Dictionary<string, Control>(StringComparer.Ordinal);
+        var declaredDefs = new Dictionary<string, System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal);
+        var schema = LoadConfigSchema(dir);
+        if (schema is null)
+        {
+            // 无 schema
+            foreach (var pair in config.ToList())
+            {
+                AppendConfigRow(rows, editors, pair.Key, pair.Value, null, config, Save, info.Id, dir);
+            }
+        }
+        else
+        {
+            var fields = schema["fields"] as System.Text.Json.Nodes.JsonObject;
+            var declared = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var group in (schema["groups"] as System.Text.Json.Nodes.JsonArray)?
+                         .OfType<System.Text.Json.Nodes.JsonObject>().ToList() ?? [])
+            {
+                var title = group["title"]?.GetValue<string>() ?? "";
+                if (group["status"]?.GetValue<bool>() == true)
+                {
+                    rows.Children.Add(ConfigSectionLabel(title));
+                    rows.Children.Add(BuildPluginStatus(dir));
+                    continue;
+                }
+                var names = (group["fields"] as System.Text.Json.Nodes.JsonArray)?
+                    .Select(n => n?.GetValue<string>())
+                    .Where(n => !string.IsNullOrWhiteSpace(n))
+                    .Select(n => n!)
+                    .Where(n => fields?[n] is not null)
+                    .ToList() ?? [];
+                if (names.Count == 0)
+                {
+                    continue;
+                }
+                rows.Children.Add(ConfigSectionLabel(title));
+                foreach (var name in names)
+                {
+                    var def = fields![name] as System.Text.Json.Nodes.JsonObject;
+                    declared.Add(name);
+                    if (def is not null)
+                    {
+                        declaredDefs[name] = def;
+                    }
+                    AppendConfigRow(rows, editors, name, config[name], def, config, Save, info.Id, dir);
+                }
+            }
+            // 未声明字段
+            var rest = config.Select(p => p.Key).Where(k => !declared.Contains(k)).ToList();
+            if (rest.Count > 0)
+            {
+                rows.Children.Add(ConfigSectionLabel("其他"));
+                foreach (var key in rest)
+                {
+                    AppendConfigRow(rows, editors, key, config[key], null, config, Save, info.Id, dir);
+                }
+            }
+        }
+
+        // 开关联动
+        foreach (var (key, def) in declaredDefs)
+        {
+            var dep = def["enabledWhen"]?.GetValue<string>();
+            if (string.IsNullOrEmpty(dep)
+                || !editors.TryGetValue(dep, out var source)
+                || !editors.TryGetValue(key, out var target)
+                || source is not ToggleSwitch toggle)
+            {
+                continue;
+            }
+            void Apply() => target.IsEnabled = toggle.IsChecked == true;
+            Apply();
+            toggle.IsCheckedChanged += (_, _) => Apply();
+        }
+
+        return new Border
+        {
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            BorderBrush = new SolidColorBrush(Colors.Gray, 0.16),
+            Padding = new Thickness(0, 10, 0, 0),
+            Margin = new Thickness(4, 0, 4, 0),
+            Child = rows,
+        };
+    }
+
+    private static System.Text.Json.Nodes.JsonObject? LoadConfigSchema(string dir)
+    {
+        var path = System.IO.Path.Combine(dir, "config.schema.json");
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+        try
+        {
+            return System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))
+                as System.Text.Json.Nodes.JsonObject;
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[插件] schema 解析失败 {path}: {e.Message}");
+            return null;
+        }
+    }
+
+    private static TextBlock ConfigSectionLabel(string title) => new()
+    {
+        Text = title,
+        FontSize = 13,
+        FontWeight = FontWeight.SemiBold,
+        Opacity = 0.9,
+        Margin = new Thickness(2, 14, 0, 6),
+    };
+
+    // 配置行
+    private void AppendConfigRow(StackPanel rows, Dictionary<string, Control> editors, string key,
+        System.Text.Json.Nodes.JsonNode? value, System.Text.Json.Nodes.JsonObject? def,
+        System.Text.Json.Nodes.JsonObject config, Action save, string pluginId, string pluginDir)
+    {
+        // 动作项
+        if (def?["type"]?.GetValue<string>() == "action")
+        {
+            AppendActionRow(rows, key, def, pluginId, pluginDir);
+            return;
+        }
+        // 默认值
+        if (value is null && def?["default"] is { } fallback)
+        {
+            config[key] = fallback.DeepClone();
+            value = config[key];
+            save();
+        }
+        var label = def?["label"]?.GetValue<string>() ?? ConfigLabel(key);
+        var desc = def?["desc"]?.GetValue<string>();
+        var unit = def?["unit"]?.GetValue<string>();
+        var format = def?["format"]?.GetValue<string>();
+        if (!string.IsNullOrWhiteSpace(unit))
+        {
+            label = $"{label}（{unit}）";
+        }
+
+        Control editor;
+        if (def?["type"]?.GetValue<string>() == "bool"
+            || (value is System.Text.Json.Nodes.JsonValue jv && jv.TryGetValue<bool>(out _)))
+        {
+            var flag = value is System.Text.Json.Nodes.JsonValue f && f.TryGetValue<bool>(out var b) && b;
+            var toggle = new ToggleSwitch { IsChecked = flag, OnContent = "", OffContent = "", MinWidth = 48 };
+            toggle.IsCheckedChanged += (_, _) =>
+            {
+                config[key] = toggle.IsChecked == true;
+                save();
+            };
+            editor = toggle;
+        }
+        else if (def?["type"]?.GetValue<string>() == "number"
+            || (value is System.Text.Json.Nodes.JsonValue jn && jn.TryGetValue<double>(out _)))
+        {
+            var number = value is System.Text.Json.Nodes.JsonValue n && n.TryGetValue<double>(out var d) ? d : 0;
+            var spin = new NumericUpDown
+            {
+                Value = (decimal)number,
+                Minimum = (decimal)(def?["min"]?.GetValue<double>() ?? 0),
+                Maximum = (decimal)(def?["max"]?.GetValue<double>() ?? 100000),
+                Increment = (decimal)(def?["step"]?.GetValue<double>() ?? 1),
+                FormatString = format,
+                Width = 168,
+            };
+            spin.ValueChanged += (_, _) =>
+            {
+                if (spin.Value is { } v)
+                {
+                    config[key] = (double)v;
+                    save();
+                }
+            };
+            editor = spin;
+        }
+        else
+        {
+            var box = new TextBox { Text = value?.ToString() ?? "", Width = 200 };
+            box.LostFocus += (_, _) =>
+            {
+                config[key] = box.Text ?? "";
+                save();
+            };
+            editor = box;
+        }
+        editors[key] = editor;
+
+        var textCol = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        textCol.Children.Add(new TextBlock { Text = label, FontSize = 13 });
+        if (!string.IsNullOrWhiteSpace(desc))
+        {
+            textCol.Children.Add(new TextBlock
+            {
+                Text = desc,
+                FontSize = 11,
+                Opacity = 0.5,
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 360,
+            });
+        }
+
+        var row = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Margin = new Thickness(2, 9, 2, 9),
+        };
+        Grid.SetColumn(textCol, 0);
+        Grid.SetColumn(editor, 1);
+        row.Children.Add(textCol);
+        row.Children.Add(editor);
+        if (rows.Children.Count > 1 && rows.Children[^1] is not TextBlock)
+        {
+            rows.Children.Add(new Border
+            {
+                Height = 1,
+                Background = new SolidColorBrush(Colors.Gray, 0.12),
+            });
+        }
+        rows.Children.Add(row);
+    }
+
+    // 动作按钮
+    private void AppendActionRow(StackPanel rows, string key,
+        System.Text.Json.Nodes.JsonObject def, string pluginId, string pluginDir)
+    {
+        var command = def["command"]?.GetValue<string>() ?? key;
+        var idleText = def["buttonText"]?.GetValue<string>() ?? "执行";
+        var activeText = def["activeText"]?.GetValue<string>() ?? "中断";
+        var statusKey = def["activeStatusKey"]?.GetValue<string>();
+        var label = def["label"]?.GetValue<string>() ?? command;
+        var desc = def["desc"]?.GetValue<string>();
+
+        var loaded = PluginService.Plugins
+            .FirstOrDefault(p => string.Equals(p.Manifest.Id, pluginId, StringComparison.Ordinal))
+            ?.Status == PluginLoadStatus.Loaded;
+        if (!loaded)
+        {
+            desc = "插件未加载，按钮不可用";
+        }
+
+        var btn = new Button { Content = idleText, MinWidth = 110, IsEnabled = loaded };
+        Log.Info($"[插件] 配置动作按钮 {pluginId}:{command} 可用={loaded}");
+        void Sync()
+        {
+            if (string.IsNullOrEmpty(statusKey))
+            {
+                return;
+            }
+            btn.Content = ReadStatusFlag(pluginDir, statusKey) ? activeText : idleText;
+        }
+        Sync();
+        btn.Click += (_, _) =>
+        {
+            PluginService.SendCommand(pluginId, command);
+            Sync();
+        };
+
+        // 状态刷新
+        if (loaded && !string.IsNullOrEmpty(statusKey))
+        {
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            timer.Tick += (_, _) => Sync();
+            btn.AttachedToVisualTree += (_, _) => timer.Start();
+            btn.DetachedFromVisualTree += (_, _) => timer.Stop();
+        }
+
+        var textCol = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        textCol.Children.Add(new TextBlock { Text = label, FontSize = 13 });
+        if (!string.IsNullOrWhiteSpace(desc))
+        {
+            textCol.Children.Add(new TextBlock
+            {
+                Text = desc,
+                FontSize = 11,
+                Opacity = 0.5,
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 360,
+            });
+        }
+
+        var row = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Margin = new Thickness(2, 9, 2, 9),
+        };
+        Grid.SetColumn(textCol, 0);
+        Grid.SetColumn(btn, 1);
+        row.Children.Add(textCol);
+        row.Children.Add(btn);
+        if (rows.Children.Count > 1 && rows.Children[^1] is not TextBlock)
+        {
+            rows.Children.Add(new Border
+            {
+                Height = 1,
+                Background = new SolidColorBrush(Colors.Gray, 0.12),
+            });
+        }
+        rows.Children.Add(row);
+    }
+
+    // 读取状态
+    private static bool ReadStatusFlag(string dir, string key)
+    {
+        try
+        {
+            var path = System.IO.Path.Combine(dir, "status.json");
+            if (!File.Exists(path))
+            {
+                return false;
+            }
+            return System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))
+                   is System.Text.Json.Nodes.JsonObject status
+                   && status[key] is System.Text.Json.Nodes.JsonValue value
+                   && value.TryGetValue<bool>(out var flag)
+                   && flag;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // 运行状态
+    private Control BuildPluginStatus(string dir)
+    {
+        // 定时刷新
+        var host = new ContentControl();
+        void Refresh() => host.Content = BuildPluginStatusContent(dir);
+        Refresh();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        timer.Tick += (_, _) => Refresh();
+        host.AttachedToVisualTree += (_, _) => timer.Start();
+        host.DetachedFromVisualTree += (_, _) => timer.Stop();
+        return host;
+    }
+
+    private Control BuildPluginStatusContent(string dir)
+    {
+        var items = new List<(string Label, string Value)>();
+        var path = System.IO.Path.Combine(dir, "status.json");
+        try
+        {
+            if (File.Exists(path)
+                && System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))
+                    is System.Text.Json.Nodes.JsonObject status)
+            {
+                foreach (var pair in status)
+                {
+                    var text = pair.Value is System.Text.Json.Nodes.JsonValue value
+                               && value.TryGetValue<bool>(out var flag)
+                        ? (flag ? "是" : "否")
+                        : pair.Value?.ToString() ?? "—";
+                    items.Add((ConfigStatusLabel(pair.Key), text));
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Debug($"[插件] status 读取失败 {path}: {e.Message}");
+        }
+        if (items.Count == 0)
+        {
+            items.Add(("运行状态", "插件尚未上报"));
+        }
+
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,*"),
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto"),
+        };
+        for (var i = 0; i < items.Count && i < 6; i++)
+        {
+            var cell = new StackPanel
+            {
+                Spacing = 2,
+                Margin = new Thickness(2, 6, 2, 6),
+                Children =
+                {
+                    new TextBlock { Text = items[i].Label, FontSize = 11, Opacity = 0.5 },
+                    new TextBlock
+                    {
+                        Text = items[i].Value,
+                        FontSize = 13,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        MaxLines = 1,
+                    },
+                },
+            };
+            Grid.SetColumn(cell, i % 2);
+            Grid.SetRow(cell, i / 2);
+            grid.Children.Add(cell);
+        }
+        return grid;
+    }
+
+    private static string ConfigStatusLabel(string key) => key switch
+    {
+        "state" => "运行状态",
+        "position" => "监测位置",
+        "pollAt" => "最近轮询",
+        "lastEvent" => "最近事件",
+        "lastError" => "最近错误",
+        "testActive" => "演练状态",
+        _ => key,
+    };
+
+    private static string ConfigLabel(string key) => key switch
+    {
+        "latitude" => "纬度",
+        "longitude" => "经度",
+        "intensityThreshold" => "烈度阈值",
+        "drill" => "演练模式",
+        "drillOnce" => "启动时演练一次",
+        "drillEvery" => "演练间隔秒数",
+        "pollSeconds" => "轮询秒数",
+        _ => key,
+    };
+
     // 详情
     private void RenderPluginDetail(PluginInfo? info, bool marketTab)
     {
@@ -3108,8 +3642,50 @@ public partial class SettingsWindow : GlimpseonWindow
             root.Children.Add(dlRow);
         }
 
-        root.Children.Add(BuildReadmeContent(info));
+        root.Children.Add(BuildDetailTabs(info));
         return root;
+    }
+
+    // 详情分栏
+    private Control BuildDetailTabs(PluginInfo info)
+    {
+        // 压缩行高
+        var docs = new TabItem
+        {
+            Header = Tr("settings.plugins.tab_docs"),
+            Padding = new Thickness(12, 2, 12, 2),
+            MinHeight = 32,
+            FontSize = 13,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(0, 4, 0, 0),
+                Children = { BuildReadmeContent(info) },
+            },
+        };
+        Control configContent = BuildPluginConfigCard(info) is { } card
+            ? new StackPanel { Margin = new Thickness(0, 4, 0, 0), Children = { card } }
+            : new TextBlock
+            {
+                Text = Tr("settings.plugins.no_config"),
+                FontSize = 13,
+                Opacity = 0.6,
+                Margin = new Thickness(0, 8, 0, 0),
+            };
+        var config = new TabItem
+        {
+            Header = Tr("settings.plugins.tab_config"),
+            Padding = new Thickness(12, 2, 12, 2),
+            MinHeight = 32,
+            FontSize = 13,
+            Content = configContent,
+        };
+        return new TabControl
+        {
+            Background = Brushes.Transparent,
+            Padding = new Thickness(0),
+            Margin = new Thickness(-2, -6, -2, 0),
+            ItemsSource = new[] { docs, config },
+        };
     }
 
     // Markdown

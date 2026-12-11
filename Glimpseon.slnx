@@ -2,5 +2,8 @@
   <Folder Name="/app-1.0.0/">
     <Project Path="app-1.0.0/GlimpseonMain.csproj" />
   </Folder>
+  <Folder Name="/plugins-src/">
+    <Project Path="plugins-src/earthquake_warning/EarthquakeWarning.csproj" />
+  </Folder>
   <Project Path="Glimpseon.csproj" />
 </Solution>

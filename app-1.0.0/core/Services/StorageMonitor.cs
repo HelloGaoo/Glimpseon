@@ -149,15 +149,20 @@ public static class StorageMonitor
             var content = AppUtils.Tr("settings.storage_full_toast",
                 ("detail", string.Join("，", details)));
             var (bg, fg) = NotifPalette.FollowTheme();
-            new NotificationManager().HandleNotification(new NotificationRequest
+            NotificationCenter.Instance.Submit(new NotificationRequest
             {
                 Type = NotifType.Corner,
+                Title = content,
                 Content = content,
+                Source = "system",
+                Channel = "storage",
+                Severity = NotificationSeverity.Warning,
                 Duration = NotifyDurationSeconds,
                 BgColor = bg,
                 TextColor = fg,
                 // 磁盘提醒静默 不走TTS
                 TtsVoice = "done",
+                Slots = new NotificationSlots { Headline = content },
             });
             Log.Info($"[储存] 空间不足提醒 阈值{threshold}% 内容: {content}");
         }

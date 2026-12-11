@@ -48,7 +48,6 @@ public class NotificationView : UserControl
         public DateTime? FireTime;
     }
 
-    private readonly NotificationManager _manager = new();
     private readonly List<QueueItem> _queue = [];
     private readonly object _queueLock = new();
     private bool _isShowing;
@@ -126,10 +125,18 @@ public class NotificationView : UserControl
         _scheduleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
         _scheduleTimer.Tick += (_, _) => CheckScheduled();
 
-        _manager.NotificationFinished = () => Dispatcher.UIThread.Post(OnNotificationShown);
 
-        AttachedToLogicalTree += (_, _) => _scheduleTimer?.Start();
-        DetachedFromLogicalTree += (_, _) => _scheduleTimer?.Stop();
+        AttachedToLogicalTree += (_, _) =>
+        {
+            _scheduleTimer?.Start();
+            NotificationCenter.Instance.Finished -= OnCenterFinished;
+            NotificationCenter.Instance.Finished += OnCenterFinished;
+        };
+        DetachedFromLogicalTree += (_, _) =>
+        {
+            _scheduleTimer?.Stop();
+            NotificationCenter.Instance.Finished -= OnCenterFinished;
+        };
 
         UpdatePreview();
         Log.Debug($"[通知页] 就绪 队列=0");
@@ -660,16 +667,38 @@ public class NotificationView : UserControl
         if (next is not null)
         {
             RefreshQueueTable();
-            _manager.HandleNotification(next.Request);
+            NotificationCenter.Instance.Submit(next.Request with
+            {
+                Source = "notification_page",
+                Channel = "manual",
+                SourceId = next.Uid,
+            });
             SendNext();
             return;
         }
         RefreshQueueTable();
         var head = PeekHead();
-        if (head is not null)
+        if (head is null)
         {
-            Log.Info($"队列发送通知: {head.Request.Content[..Math.Min(30, head.Request.Content.Length)]}");
-            _manager.HandleNotification(head.Request);
+            return;
+        }
+        Log.Info($"队列发送通知: {head.Request.Content[..Math.Min(30, head.Request.Content.Length)]}");
+        var id = NotificationCenter.Instance.Submit(head.Request with
+        {
+            Source = "notification_page",
+            Channel = "manual",
+            SourceId = head.Uid,
+        });
+        if (string.IsNullOrEmpty(id))
+        {
+            lock (_queueLock)
+            {
+                _queue.RemoveAll(q => q.Uid == head.Uid);
+                _isShowing = false;
+                _showingUid = "";
+            }
+            RefreshQueueTable();
+            SendNext();
         }
     }
 
@@ -681,19 +710,20 @@ public class NotificationView : UserControl
         }
     }
 
+    private void OnCenterFinished(string id) =>
+        Dispatcher.UIThread.Post(() => OnNotificationShown(id));
+
     // 通知显示完毕 出队发下一条
-    private void OnNotificationShown()
+    private void OnNotificationShown(string id)
     {
         lock (_queueLock)
         {
-            for (var i = 0; i < _queue.Count; i++)
+            var index = _queue.FindIndex(q => q.Uid == id);
+            if (index < 0)
             {
-                if (_queue[i].Uid == _showingUid)
-                {
-                    _queue.RemoveAt(i);
-                    break;
-                }
+                return;
             }
+            _queue.RemoveAt(index);
             _isShowing = false;
             _showingUid = "";
         }

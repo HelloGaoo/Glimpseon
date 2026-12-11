@@ -516,13 +516,27 @@ public static class AutomationRegistry
         var speak = (string?)s?.TryGet("speak") == "true";
         int.TryParse((string?)s?.TryGet("duration"), out var duration);
         int.TryParse((string?)s?.TryGet("font_size"), out var fontSize);
-        new NotificationManager().HandleNotification(new NotificationRequest
+        var resolved = type is NotifType.Scroll or NotifType.Fullscreen ? type : NotifType.Corner;
+        NotificationCenter.Instance.Submit(new NotificationRequest
         {
-            Type = type is NotifType.Scroll or NotifType.Fullscreen ? type : NotifType.Corner,
+            Type = resolved,
+            Title = content,
             Content = content,
+            Source = "automation",
+            Channel = "automation",
+            Severity = resolved switch
+            {
+                NotifType.Fullscreen => NotificationSeverity.Critical,
+                NotifType.Scroll => NotificationSeverity.Warning,
+                _ => NotificationSeverity.Info,
+            },
+            Priority = resolved == NotifType.Fullscreen ? NotificationPriority.High : NotificationPriority.Normal,
             Duration = duration is > 0 and <= 120 ? duration : 5,
             FontSize = fontSize is > 8 and <= 96 ? fontSize : 24,
+            HasFontSize = fontSize is > 8 and <= 96,
             TtsVoice = speak ? "zh-CN-XiaoxiaoNeural" : "done",
+            SpeakPolicy = speak ? NotificationSpeakPolicy.Once : NotificationSpeakPolicy.None,
+            Slots = new NotificationSlots { Headline = content },
         });
         return Task.CompletedTask;
     }
@@ -535,7 +549,19 @@ public static class AutomationRegistry
             return Task.CompletedTask;
         }
         int.TryParse((string?)s?.TryGet("rate"), out var rate);
-        new NotificationManager().SpeakOnly(text, (string?)s?.TryGet("voice") ?? "zh-CN-XiaoxiaoNeural", rate);
+        NotificationCenter.Instance.Submit(new NotificationRequest
+        {
+            Type = NotifType.SpeakOnly,
+            Title = text,
+            Content = text,
+            Source = "automation",
+            Channel = "speech",
+            Duration = 0,
+            TtsVoice = (string?)s?.TryGet("voice") ?? "zh-CN-XiaoxiaoNeural",
+            TtsRate = rate is >= 50 and <= 200 ? rate : 100,
+            SpeakPolicy = NotificationSpeakPolicy.Once,
+            Slots = new NotificationSlots { Headline = text },
+        });
         return Task.CompletedTask;
     }
 
