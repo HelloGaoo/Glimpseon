@@ -339,6 +339,14 @@ public static class Config
         new ThemeMode[] { Glimpseon.Core.ThemeMode.Light, Glimpseon.Core.ThemeMode.Dark, Glimpseon.Core.ThemeMode.Auto });
 
     public static readonly ConfigItem<string> ThemeColor = new("MainWindow", "ThemeColor", "#30c361");
+    // 主题色来源
+    public static readonly ConfigItem<string> ThemeColorSource = new("MainWindow", "ThemeColorSource", "custom",
+        options: new string?[] { "custom", "wallpaper" });
+    // 调色板缓存
+    public static readonly ConfigItem<string> ThemeColorPalette = new("MainWindow", "ThemeColorPalette", "");
+    public static readonly ConfigItem<int> ThemeColorPaletteIndex = new("MainWindow", "ThemeColorPaletteIndex", 0, min: 0, max: 4);
+    // 壁纸指纹
+    public static readonly ConfigItem<string> ThemeColorWallpaperKey = new("MainWindow", "ThemeColorWallpaperKey", "");
     public static readonly ConfigItem<string> DpiScale = new("MainWindow", "DpiScale", "Auto",
         v => v,
         v => AsString(v) ?? "Auto",

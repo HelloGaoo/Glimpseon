@@ -124,6 +124,12 @@ public partial class HomeView : UserControl
         {
             return;
         }
+        // 同一壁纸跳过重复解码
+        if (_originalBitmap is not null && string.Equals(_wallpaperPath, path, StringComparison.OrdinalIgnoreCase))
+        {
+            Log.Debug($"[HOME] 壁纸未变化 跳过重复解码: {path}");
+            return;
+        }
         try
         {
             _originalBitmap?.Dispose();
@@ -135,6 +141,8 @@ public partial class HomeView : UserControl
             // 底图换实例 岛切片要换源
             ApplyIslandStyle();
             Log.Info($"[HOME] 壁纸已应用: {path}");
+            // 壁纸变更触发取色
+            _ = ThemeColorService.ApplyFromWallpaperAsync(path);
         }
         catch (Exception e)
         {

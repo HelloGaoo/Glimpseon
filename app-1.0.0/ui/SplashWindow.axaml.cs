@@ -15,10 +15,14 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 // 启动窗口
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Glimpseon.Core;
+using Glimpseon.Core.Win32;
 
 namespace Glimpseon.UI;
 
@@ -28,15 +32,91 @@ public partial class SplashWindow : Window
     private double _targetProgress;
     private DispatcherTimer? _animTimer;
 
+    private static bool MicaSupported =>
+        OperatingSystem.IsWindows() && Environment.OSVersion.Version.Build >= 22000;
+
     public SplashWindow(string version, string iconPath)
     {
         InitializeComponent();
+        ConfigureBackdrop();
         VersionLabel.Text = version;
         StatusLabel.Text = AppUtils.Tr("splash.initializing");
         TidLabel.Text = $"TID {Telemetry.TelemetryId}";
         TidLabel.IsVisible = Telemetry.TelemetryId.Length > 0;
         LoadIcon(iconPath);
         CenterOnScreen();
+
+        Opened += (_, _) =>
+        {
+            ApplySurface();
+            ApplyMicaBackdrop();
+        };
+        Activated += (_, _) => ApplyMicaBackdrop();
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            ApplySurface();
+            ApplyMicaBackdrop();
+        };
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == ActualTransparencyLevelProperty)
+            {
+                ApplySurface();
+            }
+        };
+    }
+
+    // 云母底或纯色回退
+    private void ConfigureBackdrop()
+    {
+        TransparencyBackgroundFallback = Brushes.Transparent;
+        TransparencyLevelHint = MicaSupported
+            ?
+            [
+                WindowTransparencyLevel.Mica,
+                WindowTransparencyLevel.AcrylicBlur,
+                WindowTransparencyLevel.Blur,
+            ]
+            :
+            [
+                WindowTransparencyLevel.AcrylicBlur,
+                WindowTransparencyLevel.Blur,
+                WindowTransparencyLevel.Transparent,
+            ];
+        // 无边框圆角
+        Win32Properties.SetWindowCornerPreference(this, Win32Properties.WindowCornerPreference.Round);
+        ApplySurface();
+    }
+
+    private void ApplySurface()
+    {
+        var dark = ActualThemeVariant == ThemeVariant.Dark;
+        var mica = MicaSupported && ActualTransparencyLevel == WindowTransparencyLevel.Mica;
+        if (mica)
+        {
+            // 云母底透出 深色压暗
+            Background = dark
+                ? new SolidColorBrush(Color.FromArgb(0x70, 0x10, 0x10, 0x12))
+                : Brushes.Transparent;
+            ContentBorder.Background = Brushes.Transparent;
+        }
+        else
+        {
+            Background = Brushes.Transparent;
+            ContentBorder.Background = new SolidColorBrush(dark
+                ? Color.FromRgb(0x1B, 0x1B, 0x1B)
+                : Color.FromRgb(0xF7, 0xF7, 0xF7));
+        }
+        Log.Info($"[启动窗口] 材质={ActualTransparencyLevel} 云母={(mica ? "开" : "关")} 深色={dark}");
+    }
+
+    private void ApplyMicaBackdrop()
+    {
+        if (!MicaSupported)
+        {
+            return;
+        }
+        Native.ApplyMica(TryGetPlatformHandle()?.Handle ?? nint.Zero, ActualThemeVariant == ThemeVariant.Dark);
     }
 
     private void LoadIcon(string iconPath)

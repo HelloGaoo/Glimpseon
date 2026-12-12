@@ -16,6 +16,7 @@
 
 // 插件系统
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -659,6 +660,8 @@ public static class PluginService
 
     public static void InitializePlugins()
     {
+        var totalWatch = Stopwatch.StartNew();
+        var stageWatch = Stopwatch.StartNew();
         ResetRuntime();
         try
         {
@@ -673,6 +676,7 @@ public static class PluginService
         CleanupLeftovers();
         ProcessPendingPackages();
         ProcessUninstallMarkers();
+        var maintainMs = stageWatch.ElapsedMilliseconds;
 
         var enabledMap = ReadEnabledMap();
         List<string> dirs;
@@ -685,6 +689,7 @@ public static class PluginService
             Log.Error($"[插件] 插件目录扫描失败: {e.Message}");
             return;
         }
+        stageWatch.Restart();
         foreach (var dir in dirs)
         {
             try
@@ -704,9 +709,11 @@ public static class PluginService
                 });
             }
         }
+        var preprocessMs = stageWatch.ElapsedMilliseconds;
 
         var loadOrder = ResolveLoadOrder(PluginList.Where(x => x.Status == PluginLoadStatus.NotLoaded).ToList());
         Log.Info($"[插件] 加载顺序: {string.Join(" -> ", loadOrder)}");
+        stageWatch.Restart();
         foreach (var id in loadOrder)
         {
             var plugin = PluginList.FirstOrDefault(x => x.Manifest.Id == id);
@@ -715,6 +722,7 @@ public static class PluginService
                 continue;
             }
             // 单插件异常不外溢
+            var pluginWatch = Stopwatch.StartNew();
             try
             {
                 LoadPlugin(plugin);
@@ -725,12 +733,15 @@ public static class PluginService
                 plugin.Error = $"加载异常: {e.Message}";
                 Log.Error($"[插件] {id} 加载异常 {e.GetType().Name}: {e.Message}\n{e.StackTrace}");
             }
+            Log.Debug($"[插件] {id} 加载耗时 {pluginWatch.ElapsedMilliseconds}ms 状态={plugin.Status}");
         }
+        var loadMs = stageWatch.ElapsedMilliseconds;
 
         var loaded = PluginList.Count(x => x.Status == PluginLoadStatus.Loaded);
         var failed = PluginList.Count(x => x.Status == PluginLoadStatus.Error);
         var disabled = PluginList.Count(x => x.Status == PluginLoadStatus.Disabled);
-        Log.Info($"[插件] 扫描 {dirs.Count} 加载成功 {loaded} 失败 {failed} 未启用 {disabled}");
+        Log.Info($"[插件] 扫描 {dirs.Count} 加载成功 {loaded} 失败 {failed} 未启用 {disabled} " +
+                 $"耗时 维护{maintainMs}ms 预处理{preprocessMs}ms 加载{loadMs}ms 总{totalWatch.ElapsedMilliseconds}ms");
     }
 
     /// <summary>清空运行期注册物</summary>

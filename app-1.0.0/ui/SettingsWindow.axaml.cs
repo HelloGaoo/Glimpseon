@@ -1163,7 +1163,27 @@ public partial class SettingsWindow : GlimpseonWindow
                 (Tr("wizard.theme_dark"), ThemeMode.Dark),
                 (Tr("wizard.theme_system"), ThemeMode.Auto),
             }));
-        stack.Children.Add(CardColor("E790", Tr("wizard.primary_color"), Tr("wizard.primary_color_desc"), Config.ThemeColor));
+        var themeSourceCard = CardCombo("E790", Tr("settings.theme_color_source"), Tr("settings.theme_color_source_desc"), Config.ThemeColorSource,
+            new (string, string)[]
+            {
+                (Tr("settings.theme_color_custom"), ThemeColorService.SourceCustom),
+                (Tr("settings.theme_color_wallpaper"), ThemeColorService.SourceWallpaper),
+            });
+        var themeColorCard = CardColor("E790", Tr("wizard.primary_color"), Tr("wizard.primary_color_desc"), Config.ThemeColor);
+        var themePaletteCard = BuildThemePaletteCard();
+        void SyncThemeSource()
+        {
+            var wallpaper = ThemeColorService.IsWallpaperSource;
+            themeColorCard.IsVisible = !wallpaper;
+            themePaletteCard.IsVisible = wallpaper;
+        }
+        void OnThemeSourceChanged(string _) => Dispatcher.UIThread.Post(SyncThemeSource);
+        Config.ThemeColorSource.ValueChanged += OnThemeSourceChanged;
+        stack.DetachedFromVisualTree += (_, _) => Config.ThemeColorSource.ValueChanged -= OnThemeSourceChanged;
+        SyncThemeSource();
+        stack.Children.Add(themeSourceCard);
+        stack.Children.Add(themeColorCard);
+        stack.Children.Add(themePaletteCard);
 
         stack.Children.Add(SectionHeader(AppIcons.Color, Tr("settings.skin.title")));
         stack.Children.Add(Note(Tr("settings.skin.desc")));
@@ -1238,6 +1258,116 @@ public partial class SettingsWindow : GlimpseonWindow
         TextWrapping = TextWrapping.Wrap,
         Margin = new Thickness(2, 0, 0, 12),
     };
+
+    // 调色板卡片
+    private Control BuildThemePaletteCard()
+    {
+        var swatches = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var empty = new TextBlock
+        {
+            Text = Tr("settings.theme_palette_empty"),
+            FontSize = 12,
+            Opacity = 0.68,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var refresh = new Button
+        {
+            Content = Tr("settings.theme_palette_refresh"),
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var host = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Children = { swatches, empty, refresh },
+        };
+
+        void Render()
+        {
+            swatches.Children.Clear();
+            var palette = ThemeColorService.GetPalette();
+            empty.IsVisible = palette.Count == 0;
+            swatches.IsVisible = palette.Count > 0;
+            var selected = Math.Clamp(Config.ThemeColorPaletteIndex.Value, 0, Math.Max(0, palette.Count - 1));
+            for (var i = 0; i < palette.Count; i++)
+            {
+                var index = i;
+                var color = palette[i];
+                var isSelected = i == selected;
+                var swatch = new Border
+                {
+                    Width = 34,
+                    Height = 34,
+                    CornerRadius = new CornerRadius(8),
+                    Background = new SolidColorBrush(color),
+                };
+                // 选中白描边 置于色块外
+                var frame = new Border
+                {
+                    Padding = new Thickness(3),
+                    CornerRadius = new CornerRadius(11),
+                    BorderThickness = new Thickness(2),
+                    BorderBrush = isSelected ? new SolidColorBrush(Colors.White) : Brushes.Transparent,
+                    Child = swatch,
+                };
+                var button = new Button
+                {
+                    Padding = new Thickness(0),
+                    MinWidth = 0,
+                    MinHeight = 0,
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Content = frame,
+                };
+                ToolTip.SetTip(button, ToHex(color));
+                button.Click += (_, _) => Config.ThemeColorPaletteIndex.Value = index;
+                swatches.Children.Add(button);
+            }
+        }
+
+        async void RefreshPalette()
+        {
+            refresh.IsEnabled = false;
+            var oldContent = refresh.Content;
+            refresh.Content = Tr("settings.theme_palette_refreshing");
+            try
+            {
+                await ThemeColorService.RefreshAsync();
+            }
+            catch (Exception e)
+            {
+                Log.Warning($"[设置] 主题色提取失败: {e.Message}");
+            }
+            finally
+            {
+                refresh.Content = oldContent;
+                refresh.IsEnabled = true;
+            }
+        }
+
+        refresh.Click += (_, _) => RefreshPalette();
+        void OnPaletteChanged(string _) => Dispatcher.UIThread.Post(Render);
+        void OnPaletteIndexChanged(int _) => Dispatcher.UIThread.Post(Render);
+        Config.ThemeColorPalette.ValueChanged += OnPaletteChanged;
+        Config.ThemeColorPaletteIndex.ValueChanged += OnPaletteIndexChanged;
+
+        var card = Card("E790", Tr("settings.theme_palette"), Tr("settings.theme_palette_desc"), host);
+        card.DetachedFromVisualTree += (_, _) =>
+        {
+            Config.ThemeColorPalette.ValueChanged -= OnPaletteChanged;
+            Config.ThemeColorPaletteIndex.ValueChanged -= OnPaletteIndexChanged;
+        };
+        Render();
+        return card;
+    }
 
     // 网格
     private Control BuildGridSection()

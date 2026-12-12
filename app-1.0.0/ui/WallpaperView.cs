@@ -45,6 +45,12 @@ public class WallpaperView : UserControl
     private readonly WrapPanel _historyPanel = new() { Orientation = Orientation.Horizontal };
     private string? _currentPath;
 
+    // 缩略图缓存
+    private readonly Dictionary<string, (long Length, DateTime WriteTime, Bitmap Bitmap)> _thumbCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Task<Bitmap?>> _thumbTasks = new(StringComparer.OrdinalIgnoreCase);
+    private string? _historySignature;
+    private bool _historyAttached;
+
     public WallpaperView(MainWindow mainWindow)
     {
         _mainWindow = mainWindow;
@@ -93,13 +99,20 @@ public class WallpaperView : UserControl
 
         Content = Common.MakePageScroll(stack);
 
+        // 页面打开后解码
+        AttachedToVisualTree += (_, _) =>
+        {
+            _historyAttached = true;
+            RefreshHistoryCards();
+        };
+        DetachedFromVisualTree += (_, _) => _historyAttached = false;
+
         // 初始显示缓存或默认壁纸
         var cached = WallpaperService.LoadCachePath() ?? MaybeDefaultWallpaper();
         if (cached is not null)
         {
             UseWallpaper(cached, AppUtils.Tr("wallpaper.source_cache"), addToHistory: false);
         }
-        RefreshHistoryCards();
     }
 
     private static string? MaybeDefaultWallpaper()
@@ -160,6 +173,13 @@ public class WallpaperView : UserControl
         }
         try
         {
+            // 同一壁纸跳过重复解码
+            if (_previewImage.Source is not null && string.Equals(_currentPath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                UpdateInfo(path, source);
+                Log.Debug($"壁纸未变化 跳过重复解码: {path}");
+                return;
+            }
             _previewImage.Source = new Bitmap(path);
             _mainWindow.HomeView.SetWallpaper(path);
             _currentPath = path;
@@ -251,10 +271,33 @@ public class WallpaperView : UserControl
     // 历史缩略图墙 点击应用
     private void RefreshHistoryCards()
     {
+        if (!_historyAttached)
+        {
+            return;
+        }
+        var records = WallpaperService.History.Records;
+        // 历史未变跳过重建
+        var signature = string.Join("\n", records.Select(r => r.Path));
+        if (signature == _historySignature)
+        {
+            return;
+        }
+        _historySignature = signature;
         _historyPanel.Children.Clear();
-        foreach (var record in WallpaperService.History.Records)
+        PruneThumbnailCache(records);
+        foreach (var record in records)
         {
             _historyPanel.Children.Add(BuildHistoryCard(record));
+        }
+    }
+
+    private void PruneThumbnailCache(IReadOnlyList<WallpaperRecord> records)
+    {
+        var live = records.Select(r => r.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in _thumbCache.Keys.Where(k => !live.Contains(k)).ToList())
+        {
+            _thumbCache[key].Bitmap.Dispose();
+            _thumbCache.Remove(key);
         }
     }
 
@@ -267,17 +310,7 @@ public class WallpaperView : UserControl
             Stretch = Stretch.UniformToFill,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
-        try
-        {
-            using var stream = File.OpenRead(record.Path);
-            thumb.Source = Bitmap.DecodeToWidth(stream, 416);
-        }
-        catch (Exception e)
-        {
-
-            Log.Debug($"[壁纸] 缩略图解码失败 留空: {e.Message}");
-            // 缩略图解码失败 留空
-        }
+        LoadThumbnailAsync(record.Path, thumb);
         var caption = new TextBlock
         {
             Text = $"{record.AddedTime}\n{record.Source}  {record.Resolution}",
@@ -310,5 +343,64 @@ public class WallpaperView : UserControl
             }
         };
         return button;
+    }
+
+    // 后台解码缩略图
+    private async void LoadThumbnailAsync(string path, Image target)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists)
+            {
+                return;
+            }
+            if (_thumbCache.TryGetValue(path, out var cached)
+                && cached.Length == info.Length
+                && cached.WriteTime == info.LastWriteTimeUtc)
+            {
+                target.Source = cached.Bitmap;
+                return;
+            }
+            if (!_thumbTasks.TryGetValue(path, out var task))
+            {
+                task = DecodeThumbnailAsync(path, info.Length, info.LastWriteTimeUtc);
+                _thumbTasks[path] = task;
+            }
+            var bitmap = await task;
+            if (bitmap is not null)
+            {
+                target.Source = bitmap;
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Debug($"[壁纸] 缩略图加载失败 留空: {e.Message}");
+        }
+    }
+
+    private async Task<Bitmap?> DecodeThumbnailAsync(string path, long length, DateTime writeTime)
+    {
+        Bitmap? bitmap = null;
+        try
+        {
+            bitmap = await Task.Run(() =>
+            {
+                using var stream = File.OpenRead(path);
+                return Bitmap.DecodeToWidth(stream, 416);
+            });
+            _thumbCache[path] = (length, writeTime, bitmap);
+            return bitmap;
+        }
+        catch (Exception e)
+        {
+            Log.Debug($"[壁纸] 缩略图解码失败 留空: {e.Message}");
+            bitmap?.Dispose();
+            return null;
+        }
+        finally
+        {
+            _thumbTasks.Remove(path);
+        }
     }
 }

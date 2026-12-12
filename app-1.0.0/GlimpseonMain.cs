@@ -76,6 +76,9 @@ internal static class GlimpseonMain
 
             Paths.EnsureDataDirs();
             Log.InitExceptionHooks();
+            // 启动界面沿用配置主题
+            ApplyConfiguredTheme();
+            ThemeColorService.Initialize();
 
             // 崩溃退出释放互斥体
             AppDomain.CurrentDomain.ProcessExit += (_, _) => AppUtils.ReleaseSingleInstance();
@@ -189,12 +192,22 @@ internal static class GlimpseonMain
 
         LogConfigSummary();
 
+        // 取色须先于预览导出
+        if (ThemeColorService.IsWallpaperSource)
+        {
+            splash.UpdateStatus(AppUtils.Tr("splash.extracting_theme"));
+            splash.SetProgress(57);
+            await ThemeColorService.EnsureStartupAsync();
+            await Task.Delay(60);
+        }
+
         // 插件
         splash.UpdateStatus(AppUtils.Tr("splash.loading_plugins"));
         splash.SetProgress(60);
         await Task.Delay(60);
         // 通知中心 启动即载入历史
-        PluginService.InitializePlugins();
+        // 插件加载放后台
+        await Task.Run(PluginService.InitializePlugins);
         StartPluginEventTicker();
 
         // 自动化
@@ -213,25 +226,40 @@ internal static class GlimpseonMain
         }
         if (!string.IsNullOrWhiteSpace(previewDump))
         {
-            try
+            var only = Environment.GetEnvironmentVariable("GLIMPSEON_DUMP_ONLY");
+            var defs = (string.IsNullOrWhiteSpace(only)
+                ? BuiltinComponentDefinitions.All
+                : BuiltinComponentDefinitions.All.Where(d => d.Id == only)).ToArray();
+            var force = Environment.GetEnvironmentVariable("GLIMPSEON_DUMP_PREVIEWS_FORCE") is { } forceText
+                && (forceText == "1" || forceText.Equals("true", StringComparison.OrdinalIgnoreCase));
+            var pending = ComponentPreviewRenderer.CountPending(previewDump, defs, force);
+            if (pending == 0)
             {
-                Log.Info($"[PREVIEW] 导出 {previewDump}");
-                var only = Environment.GetEnvironmentVariable("GLIMPSEON_DUMP_ONLY");
-                var defs = string.IsNullOrWhiteSpace(only)
-                    ? BuiltinComponentDefinitions.All
-                    : BuiltinComponentDefinitions.All.Where(d => d.Id == only);
-                await ComponentPreviewRenderer.DumpAllAsync(previewDump, defs);
-                Log.Info("[PREVIEW] 导出完成");
+                Log.Info($"[PREVIEW] 全部为最新 跳过导出 ({defs.Length} 个)");
             }
-            catch (Exception e)
+            else
             {
-                Log.Warning($"[PREVIEW] 导出失败: {e.Message}");
+                splash.UpdateStatus(AppUtils.Tr("splash.exporting_previews"));
+                splash.SetProgress(65);
+                await Task.Delay(60);
+                try
+                {
+                    Log.Info($"[PREVIEW] 导出 {previewDump} 待更新 {pending}/{defs.Length}");
+                    var (exported, skipped) = await ComponentPreviewRenderer.DumpAllAsync(previewDump, defs, force);
+                    Log.Info($"[PREVIEW] 导出完成 更新 {exported} 跳过 {skipped}");
+                }
+                catch (Exception e)
+                {
+                    Log.Warning($"[PREVIEW] 导出失败: {e.Message}");
+                }
             }
         }
 
         // 主窗口
         splash.UpdateStatus(AppUtils.Tr("splash.creating_main_window"));
         splash.SetProgress(70);
+        // 先刷新启动画面
+        await Task.Delay(60);
         var window = new MainWindow();
         Log.Info("创建主窗口 完成");
 
@@ -299,6 +327,21 @@ internal static class GlimpseonMain
             Native.ShowMessageBox($"{e.GetType().Name}: {e.Message}\n\n详见 data/log/ 日志", "Glimpseon 启动失败");
             lifetime.Shutdown(1);
         }
+    }
+
+    // 启动期应用主题
+    internal static void ApplyConfiguredTheme()
+    {
+        if (Application.Current is not { } app)
+        {
+            return;
+        }
+        app.RequestedThemeVariant = Config.ThemeMode.Value switch
+        {
+            ThemeMode.Light => Avalonia.Styling.ThemeVariant.Light,
+            ThemeMode.Dark => Avalonia.Styling.ThemeVariant.Dark,
+            _ => Avalonia.Styling.ThemeVariant.Default,
+        };
     }
 
     // 插件事件
@@ -433,36 +476,14 @@ internal static class GlimpseonMain
         {
             try
             {
-                var path = WallpaperService.LoadCachePath();
-                if (path is not null)
+                var path = WallpaperService.GetActivePath();
+                if (path is null)
                 {
-                    Log.Info($"[PRELOAD] 壁纸预取 缓存 {path}");
-                    await Dispatcher.UIThread.InvokeAsync(() => ApplyWallpaperPreload(window, path));
+                    Log.Warning("[PRELOAD] 无可用壁纸");
                     return;
                 }
-
-                // 缓存缺失 壁纸
-                var defaultWallpaper = Paths.GetResourcePath(Constants.ResourceDefaultWallpaper);
-                if (File.Exists(defaultWallpaper))
-                {
-                    Log.Info($"[PRELOAD] 壁纸预取 默认 {defaultWallpaper}");
-                    await Dispatcher.UIThread.InvokeAsync(() => ApplyWallpaperPreload(window, defaultWallpaper));
-                    return;
-                }
-
-                // 默认壁纸缺失回退历史壁纸
-                var history = Directory.EnumerateFiles(Paths.WallpaperDir, "wallpaper_*.jpg")
-                    .Select(f => (Path: f, Mtime: File.GetLastWriteTime(f)))
-                    .OrderByDescending(x => x.Mtime)
-                    .FirstOrDefault();
-                if (history.Path is not null)
-                {
-                    Log.Info($"[PRELOAD] 壁纸预取 历史 {history.Path}");
-                    await Dispatcher.UIThread.InvokeAsync(() => ApplyWallpaperPreload(window, history.Path));
-                    return;
-                }
-
-                Log.Warning("[PRELOAD] 壁纸预取失败");
+                Log.Info($"[PRELOAD] 壁纸预取 {path}");
+                await Dispatcher.UIThread.InvokeAsync(() => ApplyWallpaperPreload(window, path));
             }
             catch (Exception e)
             {

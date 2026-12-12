@@ -355,6 +355,28 @@ public static class WallpaperService
         return null;
     }
 
+    /// <summary>当前壁纸路径</summary>
+    public static string? GetActivePath()
+    {
+        var cached = LoadCachePath();
+        if (cached is not null)
+        {
+            return cached;
+        }
+        var defaultWallpaper = Paths.GetResourcePath(Constants.ResourceDefaultWallpaper);
+        if (File.Exists(defaultWallpaper))
+        {
+            return defaultWallpaper;
+        }
+        if (Directory.Exists(Paths.WallpaperDir))
+        {
+            return Directory.EnumerateFiles(Paths.WallpaperDir, "wallpaper_*.jpg")
+                .OrderByDescending(File.GetLastWriteTime)
+                .FirstOrDefault();
+        }
+        return null;
+    }
+
     public static bool SetDesktop(string path)
     {
         if (!File.Exists(path))

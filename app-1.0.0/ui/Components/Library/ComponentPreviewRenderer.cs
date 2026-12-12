@@ -15,6 +15,10 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 // ComponentPreviewRenderer
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -113,20 +117,178 @@ internal sealed class ComponentPreviewRenderer : IDisposable
         _host = null;
     }
 
-    // 调试导出
-    internal static async Task DumpAllAsync(string dir, IEnumerable<ComponentDefinition> defs)
+    // 调试导出 按指纹增量
+    internal static async Task<(int Exported, int Skipped)> DumpAllAsync(
+        string dir, IEnumerable<ComponentDefinition> defs, bool force = false)
     {
         Directory.CreateDirectory(dir);
+        var defList = defs.ToList();
+        var manifestPath = Path.Combine(dir, DumpManifestFile);
+        var manifest = LoadDumpManifest(manifestPath);
+        if (force)
+        {
+            manifest.Entries.Clear();
+        }
+        var exported = 0;
+        var skipped = 0;
         using var renderer = new ComponentPreviewRenderer();
+        try
+        {
+            foreach (var def in defList)
+            {
+                var pngPath = Path.Combine(dir, def.Id + ".png");
+                var hash = PreviewFingerprint(def);
+                if (!force
+                    && manifest.Entries.TryGetValue(def.Id, out var known)
+                    && string.Equals(known.Hash, hash, StringComparison.Ordinal)
+                    && IsUsableFile(pngPath))
+                {
+                    skipped++;
+                    continue;
+                }
+                var bitmap = await renderer.GetAsync(def);
+                if (bitmap is null)
+                {
+                    continue;
+                }
+                using (var stream = File.Create(pngPath))
+                {
+                    bitmap.Save(stream, new PngBitmapEncoderOptions());
+                }
+                manifest.Entries[def.Id] = new DumpManifestEntry
+                {
+                    Hash = hash,
+                    ExportedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                };
+                exported++;
+            }
+        }
+        finally
+        {
+            // 保留已完成项
+            SaveDumpManifest(manifestPath, manifest);
+        }
+        return (exported, skipped);
+    }
+
+    // 统计待导出项
+    internal static int CountPending(string dir, IEnumerable<ComponentDefinition> defs, bool force = false)
+    {
+        var manifest = LoadDumpManifest(Path.Combine(dir, DumpManifestFile));
+        if (force)
+        {
+            manifest.Entries.Clear();
+        }
+        var pending = 0;
         foreach (var def in defs)
         {
-            var bitmap = await renderer.GetAsync(def);
-            if (bitmap is null)
+            var pngPath = Path.Combine(dir, def.Id + ".png");
+            if (!manifest.Entries.TryGetValue(def.Id, out var known)
+                || !string.Equals(known.Hash, PreviewFingerprint(def), StringComparison.Ordinal)
+                || !IsUsableFile(pngPath))
             {
-                continue;
+                pending++;
             }
-            using var stream = File.Create(Path.Combine(dir, def.Id + ".png"));
-            bitmap.Save(stream, new PngBitmapEncoderOptions());
+        }
+        return pending;
+    }
+
+    // 渲染变更递增
+    private const int DumpRenderRevision = 1;
+    private const int DumpManifestVersion = 1;
+    private const string DumpManifestFile = ".preview-manifest.json";
+
+    private static bool IsUsableFile(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists && info.Length > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string PreviewFingerprint(ComponentDefinition definition)
+    {
+        var sb = new StringBuilder();
+        sb.Append("rev=").Append(DumpRenderRevision).Append('\n');
+        sb.Append("theme=").Append(Application.Current?.ActualThemeVariant).Append('\n');
+        sb.Append("accent=").Append(Config.ThemeColor.Value).Append('\n');
+        sb.Append("lang=").Append(AppUtils.CurrentLanguageCode).Append('\n');
+        sb.Append("id=").Append(definition.Id).Append('\n');
+        sb.Append("name=").Append(definition.DisplayName).Append('\n');
+        sb.Append("category=").Append(definition.Category).Append('\n');
+        sb.Append("icon=").Append(definition.Icon).Append('\n');
+        sb.Append("desc=").Append(definition.Description).Append('\n');
+        sb.Append("size=")
+            .Append(definition.DefaultWidth.ToString("R", CultureInfo.InvariantCulture))
+            .Append('x')
+            .Append(definition.DefaultHeight.ToString("R", CultureInfo.InvariantCulture))
+            .Append('\n');
+        sb.Append("cells=").Append(definition.MinWidthCells).Append('x').Append(definition.MinHeightCells)
+            .Append('/').Append(definition.DefaultWidthCells).Append('x').Append(definition.DefaultHeightCells)
+            .Append('/').Append(definition.DefaultWidthPx).Append('x').Append(definition.DefaultHeightPx)
+            .Append('\n');
+        sb.Append("resize=").Append((int)definition.ResizeMode).Append('\n');
+        sb.Append("config=").Append(definition.DefaultConfig?.GetRawText() ?? "").Append('\n');
+        using (PreviewSamples.Begin())
+        {
+            sb.Append("sample=").Append(PreviewSamples.ConfigFor(definition.Id)?.GetRawText() ?? "").Append('\n');
+        }
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
+    }
+
+    private sealed class DumpManifest
+    {
+        public int Version { get; set; } = DumpManifestVersion;
+        public Dictionary<string, DumpManifestEntry> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed class DumpManifestEntry
+    {
+        public string Hash { get; set; } = "";
+        public string ExportedAt { get; set; } = "";
+    }
+
+    private static DumpManifest LoadDumpManifest(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return new DumpManifest();
+            }
+            var manifest = JsonSerializer.Deserialize<DumpManifest>(File.ReadAllText(path));
+            if (manifest is null || manifest.Version != DumpManifestVersion)
+            {
+                return new DumpManifest();
+            }
+            // 统一忽略大小写
+            manifest.Entries = new Dictionary<string, DumpManifestEntry>(
+                manifest.Entries ?? new Dictionary<string, DumpManifestEntry>(), StringComparer.OrdinalIgnoreCase);
+            return manifest;
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[PREVIEW] 缓存清单读取失败 按全量处理: {e.Message}");
+            return new DumpManifest();
+        }
+    }
+
+    private static void SaveDumpManifest(string path, DumpManifest manifest)
+    {
+        try
+        {
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(tmp, path, true);
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[PREVIEW] 缓存清单写入失败: {e.Message}");
         }
     }
 

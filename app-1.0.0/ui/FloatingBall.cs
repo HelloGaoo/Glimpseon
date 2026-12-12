@@ -142,6 +142,7 @@ public class FloatingBallWindow : Window
     private sealed class SlideBar
     {
         private readonly Border _bar;
+        private readonly Border _track;
         private readonly Border _knob;
         private readonly double _travel;
         private readonly TranslateTransform _shift = new();
@@ -151,6 +152,7 @@ public class FloatingBallWindow : Window
 
         public TextBlock Label { get; }
         public Border Bar => _bar;
+        public Control KnobIcon { get; }
 
         // 0..1
         public double Value => _travel <= 0 ? 0 : Math.Clamp(_shift.X, 0, _travel) / _travel;
@@ -162,11 +164,13 @@ public class FloatingBallWindow : Window
         public event Action? Moved;
         public event Action? Released;
 
-        public SlideBar(Border bar, Border knob, TextBlock label, double knobSize, double inset)
+        public SlideBar(Border bar, Border track, Border knob, Control knobIcon, TextBlock label, double knobSize, double inset)
         {
             _bar = bar;
+            _track = track;
             _knob = knob;
             Label = label;
+            KnobIcon = knobIcon;
             _travel = Math.Max(0, bar.Width - 34 - knobSize - inset * 2);
             knob.RenderTransform = _shift;
             knob.PointerPressed += OnPressed;
@@ -178,6 +182,14 @@ public class FloatingBallWindow : Window
         }
 
         public void SetValue(double value) => SetX(Math.Clamp(value, 0, 1) * _travel);
+
+        public void ApplyTheme(IBrush knobBg, IBrush textFg, IBrush trackBg, IBrush trackBorder)
+        {
+            _knob.Background = knobBg;
+            Label.Foreground = textFg;
+            _track.Background = trackBg;
+            _track.BorderBrush = trackBorder;
+        }
 
         public void Reset()
         {
@@ -392,6 +404,8 @@ public class FloatingBallWindow : Window
         Topmost = true;
         CanResize = false;
         FontFamily = Common.AppFontFamily;
+        // 主题变更重刷配色
+        ActualThemeVariantChanged += (_, _) => ApplyThemePalette();
 
         Width = CollapsedW;
         Height = CanvasH;
@@ -662,7 +676,7 @@ public class FloatingBallWindow : Window
         icon.HorizontalAlignment = HorizontalAlignment.Center;
         icon.VerticalAlignment = VerticalAlignment.Center;
         icon.IsHitTestVisible = false;
-        FAIcons.SetIconBrush(icon, new SolidColorBrush(Color.Parse(DarkMode ? "#E0E0E0" : "#5A5A5A")));
+        FAIcons.SetIconBrush(icon, KnobGlyphBrush());
         return icon;
     }
 
@@ -756,7 +770,7 @@ public class FloatingBallWindow : Window
             Child = BuildSlideHost(label, knob),
         };        var bar = MakeBar(width);
         bar.Child = track;
-        return new SlideBar(bar, knob, label, knobSize, inset);
+        return new SlideBar(bar, track, knob, knobIcon, label, knobSize, inset);
     }
 
     // 滑钮图标
@@ -766,7 +780,7 @@ public class FloatingBallWindow : Window
         icon.HorizontalAlignment = HorizontalAlignment.Center;
         icon.VerticalAlignment = VerticalAlignment.Center;
         icon.IsHitTestVisible = false;
-        FAIcons.SetIconBrush(icon, new SolidColorBrush(Color.Parse(DarkMode ? "#E0E0E0" : "#5A5A5A")));
+        FAIcons.SetIconBrush(icon, KnobGlyphBrush());
         return icon;
     }
 
@@ -997,6 +1011,8 @@ public class FloatingBallWindow : Window
         ? new SolidColorBrush(Color.FromRgb(0xB8, 0xB8, 0xB8))
         : new SolidColorBrush(Color.FromRgb(0x8A, 0x8A, 0x8A));
 
+    private IBrush KnobGlyphBrush() => new SolidColorBrush(Color.Parse(DarkMode ? "#E0E0E0" : "#5A5A5A"));
+
     private bool DarkMode => ThemeSense.IsDark(this);
 
     // 主文字色
@@ -1010,13 +1026,18 @@ public class FloatingBallWindow : Window
         ? new SolidColorBrush(Colors.White, 0.12)
         : new SolidColorBrush(Colors.Black, 0.10);
 
+    // 条体底色
+    private IBrush BarBackgroundBrush() => DarkMode
+        ? new SolidColorBrush(Color.FromRgb(0x1E, 0x21, 0x29), 0.98)
+        : new SolidColorBrush(Color.FromRgb(0xF3, 0xF3, 0xF3), 0.98);
+
     // 条体外观
     private void StyleBar(Border bar)
     {
         bar.CornerRadius = new CornerRadius(BarRadius);
         bar.BorderThickness = new Thickness(1);
         bar.BorderBrush = BarBorderBrush();
-        bar.Background = ResolveBrush("ApplicationBackgroundBrush", Color.FromRgb(0x1E, 0x21, 0x29), 0.98);
+        bar.Background = BarBackgroundBrush();
     }
 
     private Border MakeBar(double width)
@@ -1365,13 +1386,41 @@ public class FloatingBallWindow : Window
         return image;
     }
 
-    private IBrush ResolveBrush(string key, Color fallback, double alpha)
+    // 主题变更重刷配色
+    private void ApplyThemePalette()
     {
-        if (this.TryFindResource(key, out var value) && value is IBrush brush)
+        StyleBar(_bar);
+        StyleBar(_writingBar);
+        foreach (var row in _rows)
         {
-            return brush;
+            StyleBar(row.Bar);
         }
-        return new SolidColorBrush(fallback, alpha);
+        var text = TextBrush();
+        foreach (var btn in _allButtons)
+        {
+            btn.SetPalette(text, AccentBrush());
+        }
+        ApplySlideTheme(_clearSlide, null);
+        ApplySlideTheme(_volSlide, KnobGlyphBrush());
+        ApplySlideTheme(_brightSlide, KnobGlyphBrush());
+        if (_cusHint is not null)
+        {
+            _cusHint.Foreground = ClearTextBrush();
+        }
+    }
+
+    private void ApplySlideTheme(SlideBar? slide, IBrush? iconBrush)
+    {
+        if (slide is null)
+        {
+            return;
+        }
+        StyleBar(slide.Bar);
+        slide.ApplyTheme(ClearKnobBrush(), ClearTextBrush(), ClearTrackBrush(), ClearTrackBorderBrush());
+        if (iconBrush is not null)
+        {
+            FAIcons.SetIconBrush(slide.KnobIcon, iconBrush);
+        }
     }
 
     private void PlaceInitial()
