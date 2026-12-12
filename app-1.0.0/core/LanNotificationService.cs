@@ -288,7 +288,10 @@ public static class LanNotificationService
 
     private static async Task RouteAsync(NetworkStream stream, HttpRequest request, TcpClient client, CancellationToken token)
     {
-        var path = request.Path.Split('?', 2)[0];
+        var target = request.Target;
+        var queryIndex = target.IndexOf('?');
+        var path = queryIndex < 0 ? target : target[..queryIndex];
+        var query = queryIndex < 0 ? "" : target[(queryIndex + 1)..];
         if (request.Method == "GET" && (path == "/" || path == "/index.html"))
         {
             await WriteAsync(stream, 200, "OK", "text/html; charset=utf-8",
@@ -299,6 +302,28 @@ public static class LanNotificationService
         {
             var json = JsonSerializer.Serialize(new { ok = true, name = Environment.MachineName });
             await WriteAsync(stream, 200, "OK", "application/json; charset=utf-8", json, token);
+            return;
+        }
+        if (request.Method == "GET" && path == "/api/queue")
+        {
+            var pin = Header(request, "X-Pin");
+            if (string.IsNullOrWhiteSpace(pin))
+            {
+                pin = QueryValue(query, "pin");
+            }
+            if (!PinEquals(pin))
+            {
+                await WriteJsonAsync(stream, 401, new { ok = false, error = "访问码错误" }, token);
+                return;
+            }
+            var snapshot = NotificationCenter.Instance.Snapshot("lan", 30);
+            await WriteJsonAsync(stream, 200, new
+            {
+                ok = true,
+                active = snapshot.Active.Select(ToQueueItem).ToArray(),
+                pending = snapshot.Pending.Select(ToQueueItem).ToArray(),
+                recent = snapshot.Recent.Select(ToQueueItem).ToArray(),
+            }, token);
             return;
         }
         if (request.Method == "OPTIONS")
@@ -370,10 +395,10 @@ public static class LanNotificationService
                 "critical" => NotificationSeverity.Critical,
                 "error" => NotificationSeverity.Error,
                 "success" => NotificationSeverity.Success,
-                "info" => NotificationSeverity.Info,
-                _ => NotificationSeverity.Warning,
+                "warning" => NotificationSeverity.Warning,
+                _ => NotificationSeverity.Info,
             };
-            var duration = Math.Clamp(GetInt(root, "duration", 8), 1, 120);
+            var duration = Math.Clamp(GetInt(root, "duration", 10), 1, 120);
             var speak = GetBool(root, "speak");
             // 防注入
             var voice = PickTtsVoice(GetString(root, "voice").Trim());
@@ -424,6 +449,45 @@ public static class LanNotificationService
 
     private static string Header(HttpRequest request, string name) =>
         request.Headers.TryGetValue(name, out var value) ? value : "";
+
+    // 查询参数
+    private static string QueryValue(string query, string name)
+    {
+        foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eq = pair.IndexOf('=');
+            var key = eq < 0 ? pair : pair[..eq];
+            if (!string.Equals(Unescape(key), name, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            return eq < 0 ? "" : Unescape(pair[(eq + 1)..]);
+        }
+        return "";
+    }
+
+    private static string Unescape(string text)
+    {
+        try
+        {
+            return Uri.UnescapeDataString(text.Replace('+', ' '));
+        }
+        catch (UriFormatException)
+        {
+            return text;
+        }
+    }
+
+    // 队列条目
+    private static object ToQueueItem(NotificationRecord record) => new
+    {
+        id = record.Id,
+        title = record.Title,
+        content = record.Content.Length > 80 ? record.Content[..80] + "…" : record.Content,
+        type = record.Type,
+        state = record.State,
+        at = (record.ShownAt ?? record.CreatedAt).ToString("HH:mm:ss"),
+    };
 
     private static string GetString(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
@@ -538,7 +602,7 @@ public static class LanNotificationService
         return -1;
     }
 
-    private sealed record HttpRequest(string Method, string Path, Dictionary<string, string> Headers, string Body);
+    private sealed record HttpRequest(string Method, string Target, Dictionary<string, string> Headers, string Body);
 
     private const string PageHtml = """
 <!doctype html>
@@ -548,107 +612,367 @@ public static class LanNotificationService
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>教室通知</title>
 <style>
-:root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--ink:#1b1c1f;--muted:#6b7280;--line:#e5e7eb;--accent:#2563eb}
-@media(prefers-color-scheme:dark){:root{--bg:#111214;--card:#1c1d21;--ink:#f4f4f5;--muted:#9ca3af;--line:#2f3037;--accent:#60a5fa}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.wrap{max-width:560px;margin:0 auto;padding:20px 16px 40px}
-h1{font-size:22px;margin:0 0 4px}.hint{color:var(--muted);font-size:13px;margin:0 0 18px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
-label{display:block;font-size:13px;color:var(--muted);margin:8px 0 4px}
-input,textarea,select{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit}
-textarea{min-height:96px;resize:vertical}
-.row{display:flex;gap:10px}.row>*{flex:1}
+:root{color-scheme:light dark;--bg:#f3f4f6;--card:#fff;--ink:#17181c;--muted:#6b7280;--line:#e5e7eb;--accent:#2563eb;--ok:#15803d;--warn:#b45309;--err:#b91c1c;--radius:14px}
+@media(prefers-color-scheme:dark){:root{--bg:#101113;--card:#1b1c20;--ink:#f4f4f5;--muted:#9ca3af;--line:#2d2e35;--accent:#60a5fa;--ok:#4ade80;--warn:#fbbf24;--err:#f87171}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100vh;min-height:100dvh;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:calc(12px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left))}
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
+h1{font-size:20px;line-height:1.2;margin:0}
+.hint{color:var(--muted);font-size:12px;margin:3px 0 0}
+.conn{flex:none;font-size:12px;line-height:1;padding:7px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.conn.ok{color:var(--ok);border-color:currentColor;background:rgba(22,163,74,.12)}
+.conn.err{color:var(--err);border-color:currentColor;background:rgba(220,38,38,.10)}
+.tabs{display:flex;gap:6px;padding:4px;margin-bottom:12px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.tab{flex:1;appearance:none;border:0;background:transparent;color:var(--muted);font:inherit;font-size:14px;font-weight:600;padding:9px 8px;border-radius:9px;cursor:pointer;transition:background .15s,color .15s}
+.tab.active{background:var(--accent);color:#fff}
+.badge{display:inline-block;min-width:18px;padding:0 5px;margin-left:2px;border-radius:9px;background:rgba(127,127,127,.22);font-size:11px;line-height:18px;text-align:center}
+.badge[hidden]{display:none}
+.tab.active .badge{background:rgba(255,255,255,.28)}
+.layout{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px;min-width:0}
+.pane-hidden{display:none}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 5px}
+input,textarea,select{width:100%;padding:10px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;min-height:44px}
+textarea{min-height:88px;resize:vertical;line-height:1.5}
+.row{display:flex;gap:10px}.row>*{flex:1;min-width:0}
 .row[hidden]{display:none}
-.presets{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px}
-.presets button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:7px 12px;font-size:13px}
-button.send{width:100%;padding:13px;border:0;border-radius:12px;background:var(--accent);color:#fff;font-size:16px;font-weight:600;margin-top:10px}
-button.send:disabled{opacity:.5}
-#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,12px);background:rgba(20,20,22,.94);color:#fff;padding:12px 18px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:.2s;z-index:9;max-width:86vw;text-align:center}
+.presets{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
+.presets button{appearance:none;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:8px 13px;font:inherit;font-size:13px;min-height:38px}
+.presets button.active{border-color:var(--accent);color:var(--accent);background:rgba(37,99,235,.08)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid2>*{min-width:0}
+.group{margin-top:14px}
+.option-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.option-grid .group{margin-top:0}
+.group-title{font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.02em;margin:0 0 7px}
+.seg{display:flex;gap:6px;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:11px}
+.seg button{flex:1;appearance:none;border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:600;padding:9px 6px;border-radius:8px;cursor:pointer;transition:background .15s,color .15s}
+.seg.sev button{font-size:12px;padding:9px 2px}
+.seg button.active{background:var(--accent);color:#fff}
+.seg.sev button.active[data-v="info"]{background:#3b82f6;color:#fff}
+.seg.sev button.active[data-v="warning"]{background:#c2740b;color:#fff}
+.seg.sev button.active[data-v="error"]{background:#d14040;color:#fff}
+.seg.sev button.active[data-v="critical"]{background:#a91b1b;color:#fff}
+.chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.chip{appearance:none;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:7px 13px;font:inherit;font-size:13px;min-height:36px;cursor:pointer}
+.chip.active{border-color:var(--accent);color:var(--accent);background:rgba(37,99,235,.08)}
+.custom-duration{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin:0}
+.custom-duration input{width:64px;min-height:36px;padding:6px 8px;border-radius:9px;text-align:center}
+.switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.switch-title{font-size:13px;font-weight:600}
+.switch-sub{font-size:11px;color:var(--muted);margin-top:2px}
+.switch{position:relative;display:inline-block;width:48px;height:28px;flex:none;margin:0}
+.switch input{position:absolute;inset:0;width:100%;height:100%;min-height:0;opacity:0;margin:0;padding:0;border:0;cursor:pointer;z-index:1}
+.switch span{position:absolute;inset:0;border-radius:999px;background:rgba(127,127,127,.32);transition:background .2s}
+.switch span::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.25);transition:transform .2s}
+.switch input:checked+span{background:var(--accent)}
+.switch input:checked+span::after{transform:translateX(20px)}
+.switch input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+#voiceRow{margin-top:2px}
+.send-dock{position:sticky;bottom:calc(8px + env(safe-area-inset-bottom));z-index:2;margin-top:16px;padding-top:10px;background:linear-gradient(180deg,transparent,var(--card) 40%)}
+button.send{width:100%;min-height:48px;padding:12px;border:0;border-radius:12px;background:var(--accent);color:#fff;font:inherit;font-size:16px;font-weight:600;margin-top:0;cursor:pointer}
+button.send:disabled{opacity:.55}
+.pane-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.pane-head h2{display:flex;align-items:center;font-size:16px;margin:0}
+.live{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:var(--muted);margin-left:6px}
+.live i{width:6px;height:6px;border-radius:50%;background:var(--ok);animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
+.ghost{appearance:none;border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:9px;padding:7px 11px;font:inherit;font-size:13px;min-height:36px}
+.summary{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 12px}
+.sum{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0}
+.sum span{display:block;font-size:11px;color:var(--muted)}
+.sum strong{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sum.next strong{color:var(--warn)}
+.tasks{display:flex;flex-direction:column;gap:8px;max-height:52dvh;overflow:auto;overscroll-behavior:contain}
+.task{border:1px solid var(--line);border-left:3px solid var(--line);border-radius:11px;padding:9px 11px;background:var(--card)}
+.task.shown{border-left-color:var(--accent)}
+.task.queued{border-left-color:var(--warn)}
+.task.expired,.task.cancelled{border-left-color:var(--warn)}
+.task.deduped,.task.throttled,.task.failed{border-left-color:var(--err)}
+.task.closed,.task.acked{border-left-color:rgba(127,127,127,.4)}
+.task-top{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted)}
+.task-top time{margin-left:auto;font-variant-numeric:tabular-nums}
+.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;line-height:18px}
+.pill.shown{color:#fff;background:var(--accent)}
+.pill.queued{color:var(--warn);background:rgba(180,83,9,.15)}
+.pill.closed,.pill.acked{color:var(--muted);background:rgba(127,127,127,.14)}
+.pill.expired,.pill.cancelled{color:var(--warn);background:rgba(180,83,9,.12)}
+.pill.deduped,.pill.throttled,.pill.failed{color:var(--err);background:rgba(220,38,38,.12)}
+.type{color:var(--muted)}
+.task-title{font-size:14px;font-weight:600;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.task-text{font-size:12px;color:var(--muted);margin-top:2px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
+.empty{color:var(--muted);font-size:13px;text-align:center;padding:22px 0;margin:0}
+.next-tag{color:var(--warn);font-size:11px;font-weight:600}
+#toast{position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom));transform:translate(-50%,12px);background:rgba(20,20,22,.94);color:#fff;padding:12px 18px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:.2s;z-index:9;max-width:86vw;text-align:center}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 #toast.ok{background:#166534}
 #toast.err{background:#991b1b}
+@media (max-width:359px){.grid2{grid-template-columns:1fr}.option-grid{grid-template-columns:1fr}}
+@media (min-width:640px) and (orientation:landscape){
+.tabs{display:none}
+.layout{grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);align-items:start}
+.pane-tasks.pane-hidden,.pane-compose.pane-hidden{display:block}
+.tasks{max-height:calc(100dvh - 250px)}
+textarea{min-height:72px}
+}
+@media (orientation:landscape) and (max-height:520px){
+.wrap{padding-top:calc(8px + env(safe-area-inset-top))}
+.head{margin-bottom:8px}
+h1{font-size:18px}
+.hint{display:none}
+.card{padding:11px}
+.group{margin-top:11px}
+textarea{min-height:60px}
+}
 </style>
 </head>
 <body>
 <div class="wrap">
+<header class="head">
+<div>
 <h1>教室通知</h1>
-<p class="hint">与教室电脑同一 Wi-Fi 使用。发送后大屏会立即显示。</p>
-<div class="card">
-<label>访问码</label>
+<p class="hint">与教室电脑同一 Wi-Fi 使用，发送后大屏立即显示。</p>
+</div>
+<span class="conn" id="conn">未连接</span>
+</header>
+<div class="tabs" id="tabs">
+<button class="tab active" type="button" data-pane="compose">发送通知</button>
+<button class="tab" type="button" data-pane="tasks">任务列表 <span class="badge" id="taskCount" hidden>0</span></button>
+</div>
+<main class="layout">
+<section class="pane pane-compose card" id="paneCompose">
+<label for="pin">访问码</label>
 <input id="pin" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位访问码">
+<div class="presets" id="presets">
+<button type="button" data-t="上课了" data-c="请回到座位，准备上课。">上课</button>
+<button type="button" data-t="安静" data-c="请保持安静，认真自习。">安静</button>
+<button type="button" data-t="找人" data-c="请到办公室一趟。">找人</button>
+<button type="button" data-t="放学" data-c="整理桌面，按时离校。">放学</button>
 </div>
-<div class="card">
-<div class="presets">
-<button data-t="上课了" data-c="请回到座位，准备上课。">上课</button>
-<button data-t="安静" data-c="请保持安静，认真自习。">安静</button>
-<button data-t="找人" data-c="请到办公室一趟。">找人</button>
-<button data-t="放学" data-c="整理桌面，按时离校。">放学</button>
+<div class="grid2">
+<div><label for="sender">发送人</label><input id="sender" maxlength="20" placeholder="例如：张老师"></div>
+<div><label for="title">标题</label><input id="title" maxlength="100" placeholder="例如：语文课"></div>
 </div>
-<label>发送人</label><input id="sender" maxlength="20" placeholder="例如：张老师">
-<label>标题</label><input id="title" maxlength="100" placeholder="例如：语文课">
-<label>内容</label><textarea id="content" maxlength="2000" placeholder="输入要显示的内容"></textarea>
-<div class="row">
-<div><label>样式</label><select id="type"><option value="corner">角落</option><option value="scroll">横幅</option><option value="fullscreen">全屏</option></select></div>
-<div><label>时长（秒）</label><input id="duration" type="number" min="1" max="120" value="8"></div>
-</div>
-<div class="row">
-<div><label>级别</label><select id="severity"><option value="info">提示</option><option value="warning" selected>提醒</option><option value="error">重要</option><option value="critical">紧急</option></select></div>
-<div><label>语音</label><select id="speak"><option value="">关闭</option><option value="1">播报</option></select></div>
-</div>
-<div class="row" id="voiceRow" hidden>
-<div><label>朗读音色</label><select id="voice"><!--VOICES--></select></div>
-</div>
-<button class="send" id="send">发送通知</button>
-<div id="toast"></div>
+<label for="content">内容</label>
+<textarea id="content" maxlength="2000" placeholder="输入要显示的内容"></textarea>
+<div class="option-grid">
+<div class="group">
+<div class="group-title">通知样式</div>
+<div class="seg" id="typeSeg">
+<button type="button" data-v="corner">角落</button>
+<button type="button" data-v="scroll" class="active">滚动</button>
+<button type="button" data-v="fullscreen">全屏</button>
 </div>
 </div>
+<div class="group">
+<div class="group-title">级别</div>
+<div class="seg sev" id="severitySeg">
+<button type="button" data-v="info" class="active">提示</button>
+<button type="button" data-v="warning">提醒</button>
+<button type="button" data-v="error">重要</button>
+<button type="button" data-v="critical">紧急</button>
+</div>
+</div>
+</div>
+<div class="group">
+<div class="group-title">显示时长</div>
+<div class="chips" id="durationChips">
+<button type="button" class="chip" data-v="5">5 秒</button>
+<button type="button" class="chip active" data-v="10">10 秒</button>
+<button type="button" class="chip" data-v="30">30 秒</button>
+<button type="button" class="chip" data-v="60">60 秒</button>
+<label class="custom-duration">自定义 <input id="duration" type="number" inputmode="numeric" min="1" max="120" step="1" value="10"> 秒</label>
+</div>
+</div>
+<div class="switch-row">
+<div>
+<div class="switch-title">语音播报</div>
+<div class="switch-sub">发送后朗读通知内容</div>
+</div>
+<label class="switch"><input type="checkbox" id="speak" checked aria-label="语音播报"><span></span></label>
+</div>
+<div class="row" id="voiceRow">
+<div><label for="voice">朗读音色</label><select id="voice"><!--VOICES--></select></div>
+</div>
+<div class="send-dock"><button class="send" id="send" type="button">发送通知</button></div>
+</section>
+<section class="pane pane-tasks card pane-hidden" id="paneTasks">
+<div class="pane-head">
+<h2>任务列表 <span class="live"><i></i>自动刷新</span></h2>
+<button class="ghost" id="refresh" type="button">刷新</button>
+</div>
+<div class="summary">
+<div class="sum"><span>正在显示</span><strong id="sumActive">—</strong></div>
+<div class="sum next"><span>下一个</span><strong id="sumNext">—</strong></div>
+</div>
+<div class="tasks" id="tasks"></div>
+<p class="empty" id="taskEmpty">暂无记录，发送一条试试</p>
+</section>
+</main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
 <script>
+const $=id=>document.getElementById(id);
 const q=new URLSearchParams(location.search);
-const pinInput=document.getElementById('pin');
-pinInput.value=q.get('pin')||localStorage.getItem('lan_pin')||'';
+const pinInput=$('pin');
+pinInput.value=(q.get('pin')||localStorage.getItem('lan_pin')||'').trim();
 if(pinInput.value)localStorage.setItem('lan_pin',pinInput.value);
-const senderInput=document.getElementById('sender');
+const senderInput=$('sender');
 senderInput.value=localStorage.getItem('lan_sender')||'';
 senderInput.addEventListener('change',()=>localStorage.setItem('lan_sender',senderInput.value.trim()));
-document.querySelectorAll('.presets button').forEach(b=>b.onclick=()=>{
-  document.getElementById('title').value=b.dataset.t;
-  document.getElementById('content').value=b.dataset.c;
-});
-const toast=document.getElementById('toast');let toastTimer;
-function showToast(text,ok=true){toast.textContent=text;toast.className='show '+(ok?'ok':'err');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.className='',2500)}
-// 音色联动
-const speakSel=document.getElementById('speak');
-const voiceSel=document.getElementById('voice');
-const voiceRow=document.getElementById('voiceRow');
-speakSel.value=localStorage.getItem('lan_speak')||'';
-voiceSel.value=localStorage.getItem('lan_voice')||voiceSel.options[0].value;
-function syncVoiceRow(){voiceRow.hidden=speakSel.value!=='1'}
-speakSel.addEventListener('change',()=>{localStorage.setItem('lan_speak',speakSel.value);syncVoiceRow()});
+const typeSeg=$('typeSeg');
+const severitySeg=$('severitySeg');
+const durationInput=$('duration');
+const durationChips=$('durationChips');
+const speakToggle=$('speak');
+const voiceSel=$('voice');
+const voiceRow=$('voiceRow');
+const DEFAULTS={type:'scroll',duration:'10',severity:'info',speak:true};
+let saved={};
+try{saved=JSON.parse(localStorage.getItem('lan_form')||'{}')||{}}catch(e){saved={}}
+function activeValue(seg,fallback){const b=seg.querySelector('button.active');return b?b.dataset.v:fallback}
+function setSeg(seg,value){seg.querySelectorAll('button').forEach(b=>{const on=b.dataset.v===value;b.classList.toggle('active',on);b.setAttribute('aria-pressed',on)})}
+function syncDurationChips(){const v=durationInput.value;durationChips.querySelectorAll('button').forEach(b=>b.classList.toggle('active',b.dataset.v===v))}
+function saveForm(){localStorage.setItem('lan_form',JSON.stringify({
+  type:activeValue(typeSeg,DEFAULTS.type),
+  duration:durationInput.value,
+  severity:activeValue(severitySeg,DEFAULTS.severity),
+  speak:speakToggle.checked
+}))}
+const validTypes=[...typeSeg.querySelectorAll('button')].map(b=>b.dataset.v);
+const validSev=[...severitySeg.querySelectorAll('button')].map(b=>b.dataset.v);
+setSeg(typeSeg,validTypes.includes(saved.type)?saved.type:DEFAULTS.type);
+setSeg(severitySeg,validSev.includes(saved.severity)?saved.severity:DEFAULTS.severity);
+const savedDuration=Number(saved.duration);
+durationInput.value=Number.isFinite(savedDuration)&&savedDuration>=1&&savedDuration<=120?String(Math.round(savedDuration)):DEFAULTS.duration;
+speakToggle.checked=typeof saved.speak==='boolean'?saved.speak:DEFAULTS.speak;
+syncDurationChips();
+typeSeg.querySelectorAll('button').forEach(b=>b.onclick=()=>{setSeg(typeSeg,b.dataset.v);saveForm()});
+severitySeg.querySelectorAll('button').forEach(b=>b.onclick=()=>{setSeg(severitySeg,b.dataset.v);saveForm()});
+durationChips.querySelectorAll('button').forEach(b=>b.onclick=()=>{durationInput.value=b.dataset.v;syncDurationChips();saveForm()});
+durationInput.addEventListener('input',()=>{syncDurationChips();saveForm()});
+speakToggle.addEventListener('change',()=>{syncVoiceRow();saveForm()});
+if(voiceSel.options.length)voiceSel.value=localStorage.getItem('lan_voice')||voiceSel.options[0].value;
 voiceSel.addEventListener('change',()=>localStorage.setItem('lan_voice',voiceSel.value));
+function syncVoiceRow(){voiceRow.hidden=!speakToggle.checked}
 syncVoiceRow();
-document.getElementById('send').onclick=async()=>{
+document.querySelectorAll('.presets button').forEach(b=>b.onclick=()=>{
+  $('title').value=b.dataset.t;
+  $('content').value=b.dataset.c;
+  document.querySelectorAll('.presets button').forEach(x=>x.classList.toggle('active',x===b));
+  $('content').focus();
+});
+const toast=$('toast');let toastTimer;
+function showToast(text,ok=true){toast.textContent=text;toast.className='show '+(ok?'ok':'err');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.className='',2500)}
+// 任务列表
+const conn=$('conn');
+const tabs=$('tabs');
+const STATE_LABELS={queued:['排队中','queued'],shown:['显示中','shown'],closed:['已结束','closed'],acked:['已确认','acked'],expired:['已过期','expired'],cancelled:['已取消','cancelled'],deduped:['重复已忽略','deduped'],throttled:['发送过频','throttled'],failed:['发送失败','failed']};
+const TYPE_LABELS={corner:'角落',scroll:'滚动',fullscreen:'全屏'};
+let pollTimer=null,busy=false;
+function setConn(cls,text){conn.className='conn'+(cls?' '+cls:'');conn.textContent=text}
+function renderEmpty(text){
+  $('tasks').innerHTML='';
+  const empty=$('taskEmpty');empty.hidden=false;empty.textContent=text;
+  $('sumActive').textContent='—';$('sumNext').textContent='—';
+  $('taskCount').hidden=true;
+}
+function renderList(j){
+  const active=j.active||[];
+  const pending=j.pending||[];
+  const rows=[...active,...pending.map((x,i)=>i===0?{...x,next:true}:x),...(j.recent||[])];
+  const list=$('tasks');list.innerHTML='';
+  rows.forEach(item=>{
+    const st=STATE_LABELS[item.state]||[item.state||'未知','closed'];
+    const row=document.createElement('div');row.className='task '+st[1];
+    const top=document.createElement('div');top.className='task-top';
+    const pill=document.createElement('span');pill.className='pill '+st[1];pill.textContent=st[0];top.appendChild(pill);
+    if(item.next){const n=document.createElement('span');n.className='next-tag';n.textContent='下一个';top.appendChild(n)}
+    const typeLabel=document.createElement('span');typeLabel.className='type';typeLabel.textContent=TYPE_LABELS[item.type]||item.type||'';top.appendChild(typeLabel);
+    const time=document.createElement('time');time.textContent=item.at||'';top.appendChild(time);
+    row.appendChild(top);
+    if(item.title){const t=document.createElement('div');t.className='task-title';t.textContent=item.title;row.appendChild(t)}
+    if(item.content){const c=document.createElement('div');c.className='task-text';c.textContent=item.content;row.appendChild(c)}
+    list.appendChild(row);
+  });
+  const empty=$('taskEmpty');
+  if(rows.length===0)empty.textContent='暂无记录，发送一条试试';
+  empty.hidden=rows.length>0;
+  $('sumActive').textContent=active.length?(active[0].title||active[0].content||'通知'):'空闲';
+  $('sumNext').textContent=pending.length?(pending[0].title||pending[0].content||'通知'):'无排队';
+  const count=active.length+pending.length;
+  const badge=$('taskCount');badge.hidden=count===0;badge.textContent=count;
+}
+async function refreshTasks(silent=true){
   const pin=pinInput.value.trim();
-  const content=document.getElementById('content').value.trim();
+  if(!pin){setConn('','待输入访问码');renderEmpty('输入访问码后查看任务状态');return}
+  if(busy)return;
+  busy=true;
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>ctrl.abort(),5000);
+  try{
+    const r=await fetch('/api/queue',{headers:{'X-Pin':pin},cache:'no-store',signal:ctrl.signal});
+    const j=await r.json().catch(()=>({}));
+    if(r.status===401){setConn('err','访问码错误');renderEmpty('访问码错误，请重新输入');return}
+    if(!r.ok||!j.ok)throw new Error(j.error||('HTTP '+r.status));
+    setConn('ok','已连接');
+    renderList(j);
+  }catch(e){
+    setConn('err','未连接');
+    if(!silent)renderEmpty(e.name==='AbortError'?'连接超时，请确认同一 Wi-Fi':'无法连接电脑，请确认在同一 Wi-Fi');
+  }finally{clearTimeout(timer);busy=false}
+}
+function schedulePoll(){clearInterval(pollTimer);pollTimer=setInterval(()=>{if(!document.hidden)refreshTasks(true)},4000)}
+pinInput.addEventListener('change',()=>{
+  const pin=pinInput.value.trim();
+  pinInput.value=pin;
+  localStorage.setItem('lan_pin',pin);
+  refreshTasks(false);
+});
+$('refresh').onclick=()=>refreshTasks(false);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshTasks(true)});
+function showTab(name){
+  document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.pane===name));
+  $('paneCompose').classList.toggle('pane-hidden',name!=='compose');
+  $('paneTasks').classList.toggle('pane-hidden',name!=='tasks');
+  if(name==='tasks')refreshTasks(true);
+}
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.pane));
+$('send').onclick=async()=>{
+  const pin=pinInput.value.trim();
+  const content=$('content').value.trim();
+  const duration=Math.min(120,Math.max(1,Math.round(Number(durationInput.value)||10)));
   if(!pin){showToast('请输入访问码',false);return}
   if(!content){showToast('请输入内容',false);return}
   localStorage.setItem('lan_pin',pin);
-  const btn=document.getElementById('send');btn.disabled=true;showToast('发送中…');
+  const btn=$('send');btn.disabled=true;showToast('发送中…');
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>ctrl.abort(),10000);
   try{
-    const r=await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json','X-Pin':pin},body:JSON.stringify({
+    const r=await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json','X-Pin':pin},signal:ctrl.signal,body:JSON.stringify({
       sender:senderInput.value.trim(),
-      title:document.getElementById('title').value.trim(),
+      title:$('title').value.trim(),
       content,
-      type:document.getElementById('type').value,
-      duration:Number(document.getElementById('duration').value)||8,
-      severity:document.getElementById('severity').value,
-      speak:document.getElementById('speak').value==='1',
-      voice:document.getElementById('voice').value
+      type:activeValue(typeSeg,DEFAULTS.type),
+      duration,
+      severity:activeValue(severitySeg,DEFAULTS.severity),
+      speak:speakToggle.checked,
+      voice:voiceSel.value
     })});
     const j=await r.json().catch(()=>({}));
-    showToast(r.ok&&j.ok?'已发送':'发送失败：'+(j.error||r.status),r.ok&&j.ok);
-  }catch(e){showToast('发送失败：'+e.message,false)}
-  finally{btn.disabled=false}
+    const ok=r.ok&&j.ok;
+    showToast(ok?'已发送':('发送失败：'+(j.error||r.status)),ok);
+    if(ok){
+      document.querySelectorAll('.presets button').forEach(x=>x.classList.remove('active'));
+      if(getComputedStyle(tabs).display!=='none')showTab('tasks');else refreshTasks(true);
+    }
+  }catch(e){showToast(e.name==='AbortError'?'发送超时，请重试':('发送失败：'+e.message),false)}
+  finally{clearTimeout(timer);btn.disabled=false}
 };
+schedulePoll();
+refreshTasks(true);
 </script>
 </body>
 </html>

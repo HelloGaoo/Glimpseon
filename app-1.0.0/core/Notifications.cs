@@ -435,10 +435,21 @@ public sealed class ScrollBannerWindow : NotifPopupWindow
         _heightDip = Math.Max(NotificationLayout.BannerHeight(sh), Math.Min(_configuredHeight, 160));
         var severity = Request.Severity;
         var accent = NotificationPalette.Severity(severity);
-        var headline = Request.Slots?.Headline;
-        if (string.IsNullOrWhiteSpace(headline))
+        // 标题正文拼接
+        var headline = OneLineText(Request.Slots?.Headline ?? "");
+        if (headline.Length == 0)
         {
-            headline = string.IsNullOrWhiteSpace(Request.Title) ? Text : Request.Title;
+            headline = OneLineText(Request.Title);
+        }
+        var body = OneLineText(Request.Slots?.Subline ?? "");
+        if (body.Length == 0)
+        {
+            body = OneLineText(Text);
+        }
+        if (headline.Length == 0)
+        {
+            headline = body;
+            body = "";
         }
 
         var chip = new Border
@@ -458,13 +469,30 @@ public sealed class ScrollBannerWindow : NotifPopupWindow
 
         _chip = chip;
         _viewport = new Border { ClipToBounds = true, Height = _heightDip };
+        var bannerInk = dark ? Colors.White : Color.Parse("#1A1A1A");
         _label = new TextBlock
         {
-            Text = headline,
             FontSize = NotificationLayout.Body(b),
             FontWeight = weight,
-            Foreground = new SolidColorBrush(dark ? Colors.White : Color.Parse("#1A1A1A")),
+            Foreground = new SolidColorBrush(bannerInk),
         };
+        if (body.Length > 0 && !string.Equals(body, headline, StringComparison.Ordinal))
+        {
+            _label.Inlines!.Add(new Avalonia.Controls.Documents.Run(headline));
+            _label.Inlines!.Add(new Avalonia.Controls.Documents.Run("：")
+            {
+                Foreground = new SolidColorBrush(bannerInk, 0.55),
+            });
+            _label.Inlines!.Add(new Avalonia.Controls.Documents.Run(body)
+            {
+                FontWeight = global::Avalonia.Media.FontWeight.Normal,
+                Foreground = new SolidColorBrush(bannerInk, 0.86),
+            });
+        }
+        else
+        {
+            _label.Text = headline;
+        }
         _translate = new TranslateTransform();
         _label.RenderTransform = _translate;
         _viewport.Child = _label;
@@ -514,6 +542,10 @@ public sealed class ScrollBannerWindow : NotifPopupWindow
         // 兜底底色
         Background = new SolidColorBrush(NotificationPalette.BannerSurface(dark));
     }
+
+    // 单行化
+    private static string OneLineText(string text) =>
+        string.IsNullOrWhiteSpace(text) ? "" : text.Replace("\r", " ").Replace("\n", " ").Trim();
 
     // 整屏覆盖
     private (PixelRect Px, double Scale, double W, double H) FullMetrics()

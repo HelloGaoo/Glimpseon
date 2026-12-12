@@ -61,6 +61,14 @@ public sealed record NotificationMetric(string Value, string Unit = "", string L
 
 public sealed record NotificationFact(string Label, string Value);
 
+// 队列快照
+public sealed class NotificationSnapshot
+{
+    public IReadOnlyList<NotificationRecord> Active { get; init; } = [];
+    public IReadOnlyList<NotificationRecord> Pending { get; init; } = [];
+    public IReadOnlyList<NotificationRecord> Recent { get; init; } = [];
+}
+
 // 历史
 public sealed class NotificationRecord
 {
@@ -250,6 +258,35 @@ public sealed class NotificationCenter
                 .Skip(Math.Max(0, skip))
                 .Take(Math.Clamp(take, 1, 500))
                 .ToArray();
+        }
+    }
+
+    /// <summary>状态快照</summary>
+    public NotificationSnapshot Snapshot(string source, int take)
+    {
+        lock (_gate)
+        {
+            NotificationRecord? RecordOf(NotificationRequest request) => FindRecordLocked(request.Id);
+
+            var active = _live.Values
+                .Where(r => r.Source == source)
+                .OrderByDescending(r => r.CreatedAt)
+                .Select(RecordOf)
+                .OfType<NotificationRecord>()
+                .ToArray();
+            var pending = _pending
+                .Where(r => r.Source == source)
+                .Select(RecordOf)
+                .OfType<NotificationRecord>()
+                .ToArray();
+            var activeIds = active.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+            var pendingIds = pending.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+            var recent = _history
+                .Where(r => r.Source == source && !activeIds.Contains(r.Id) && !pendingIds.Contains(r.Id))
+                .OrderByDescending(r => r.CreatedAt)
+                .Take(Math.Clamp(take, 1, 200))
+                .ToArray();
+            return new NotificationSnapshot { Active = active, Pending = pending, Recent = recent };
         }
     }
 
