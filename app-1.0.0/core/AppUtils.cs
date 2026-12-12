@@ -1,4 +1,4 @@
-// Glimpseon
+﻿// Glimpseon
 // Copyright (C) 2026 HelloGaoo
 //
 // This program is free software: you can redistribute it and/or modify
@@ -150,7 +150,9 @@ public static class AppUtils
             try
             {
                 var flat = new Dictionary<string, string>();
-                using var doc = JsonDocument.Parse(File.ReadAllText(file));
+                // 剥离 BOM
+                var json = File.ReadAllText(file).TrimStart('\uFEFF');
+                using var doc = JsonDocument.Parse(json);
                 Flatten(doc.RootElement, string.Empty, flat);
                 _translations[code] = flat;
             }

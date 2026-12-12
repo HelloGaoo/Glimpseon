@@ -1,4 +1,4 @@
-// Glimpseon
+﻿// Glimpseon
 // Copyright (C) 2026 HelloGaoo
 //
 // This program is free software: you can redistribute it and/or modify
@@ -24,6 +24,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Shapes;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using QRCoder;
 using Avalonia.Animation;
 using Avalonia.Animation.Easings;
 using Avalonia.Layout;
@@ -47,11 +50,30 @@ public partial class SettingsWindow : GlimpseonWindow
 
     private static string Tr(string key) => AppUtils.Tr(key);
 
+    // 单槽浮层
+    private StackPanel? _toastHost;
+    private FAInfoBar? _toast;
+    private DispatcherTimer? _toastTimer;
+
     public SettingsWindow()
     {
         InitializeComponent();
         Title = Tr("settings.title");
         TitleLabel.Text = Tr("settings.title");
+        if (Content is Grid root)
+        {
+            _toastHost = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 0, 20),
+                Spacing = 8,
+                IsHitTestVisible = false,
+                ZIndex = 100,
+            };
+            Grid.SetRowSpan(_toastHost, 2);
+            root.Children.Add(_toastHost);
+        }
 
         try
         {
@@ -104,6 +126,7 @@ public partial class SettingsWindow : GlimpseonWindow
     private void SetNavLabels()
     {
         NavGeneral.Content = Tr("settings.general");
+        NavNotify.Content = Tr("navigation.notification");
         NavTime.Content = Tr("settings.time");
         NavAppearance.Content = Tr("settings.appearance");
         NavWeather.Content = Tr("settings.weather");
@@ -362,6 +385,192 @@ public partial class SettingsWindow : GlimpseonWindow
     }
 
     /// <summary>开关卡片 码位直引</summary>
+    private FASettingsExpander BuildLanAddressCard()
+    {
+        IReadOnlyList<string> urls = [];
+        var text = new TextBlock
+        {
+            FontSize = 12.5,
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var copy = LanActionButton("\uE8C8", Tr("settings.lan_copy_short"), Tr("settings.lan_copy"));
+        var qr = LanActionButton("\uE8B0", Tr("settings.lan_qr_short"), Tr("settings.lan_qr"));
+        // 右缘对齐
+        var qrFlyout = new Flyout { Placement = PlacementMode.TopEdgeAlignedRight };
+        copy.Click += async (_, _) =>
+        {
+            try
+            {
+                if (urls.Count > 0 && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+                {
+                    await clipboard.SetTextAsync(urls[0]);
+                    FlashCopied(copy);
+                }
+            }
+            catch
+            {
+                ShowLanToast(FAInfoBarSeverity.Error, Tr("settings.lan_copy_failed"));
+            }
+        };
+        qr.Click += (_, _) =>
+        {
+            // 重建防旧码
+            var current = LanNotificationService.Urls.FirstOrDefault() ?? "";
+            if (current.Length == 0)
+            {
+                return;
+            }
+            qrFlyout.Content = BuildLanQrPanel(current, qrFlyout);
+            qrFlyout.ShowAt(qr);
+        };
+
+        void Sync()
+        {
+            urls = LanNotificationService.Urls;
+            text.Text = urls.Count > 0 ? string.Join("\n", urls) : Tr("settings.lan_url_empty");
+            copy.IsEnabled = urls.Count > 0;
+            qr.IsEnabled = urls.Count > 0;
+        }
+
+        Sync();
+        var right = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { copy, qr },
+        };
+        // 地址贴右
+        text.TextAlignment = TextAlignment.Right;
+        text.VerticalAlignment = VerticalAlignment.Center;
+        text.Margin = new Thickness(0, 0, 12, 0);
+        // 超宽折行
+        text.MaxWidth = 380;
+        // 限制行宽
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        Grid.SetColumn(text, 0);
+        Grid.SetColumn(right, 1);
+        row.Children.Add(text);
+        row.Children.Add(right);
+
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        timer.Tick += (_, _) => Sync();
+        var card = Card("E774", Tr("settings.lan_url"), Tr("settings.lan_url_desc"), row);
+        card.AttachedToVisualTree += (_, _) => timer.Start();
+        card.DetachedFromVisualTree += (_, _) => timer.Stop();
+        return card;
+    }
+
+    private static Button LanActionButton(string glyph, string label, string tip)
+    {
+        var button = new Button
+        {
+            Height = 32,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(8),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            // 定宽防抖
+            MinWidth = 96,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = glyph,
+                        FontFamily = Glimpseon.UI.AppIcons.Family,
+                        FontSize = 13,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    },
+                    new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+                },
+            },
+        };
+        ToolTip.SetTip(button, tip);
+        return button;
+    }
+
+    private Control BuildLanQrPanel(string? url, Flyout flyout)
+    {
+        // 面板宽 236
+        var stack = new StackPanel { Spacing = 8, Width = 236 };
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            stack.Children.Add(new TextBlock { Text = Tr("settings.lan_url_empty"), FontSize = 12 });
+            return stack;
+        }
+        stack.Children.Add(new TextBlock
+        {
+            Text = Tr("settings.lan_qr_title"),
+            FontSize = 16,
+            FontWeight = FontWeight.SemiBold,
+        });
+        if (CreateQr(url) is { } bitmap)
+        {
+            var image = new Image
+            {
+                Source = bitmap,
+                // 1:1 像素
+                Stretch = Stretch.None,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.None);
+            stack.Children.Add(image);
+        }
+        stack.Children.Add(new TextBlock
+        {
+            Text = Tr("settings.lan_qr_desc"),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.7,
+        });
+        // 编码地址
+        stack.Children.Add(new TextBlock
+        {
+            Text = url,
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.45,
+        });
+        var close = new Button { Content = Tr("settings.lan_close"), MinWidth = 84 };
+        close.Click += (_, _) => flyout.Hide();
+        stack.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Children = { close },
+        });
+        return stack;
+    }
+
+    private static Bitmap? CreateQr(string url)
+    {
+        try
+        {
+            using var generator = new QRCodeGenerator();
+            using var data = generator.CreateQrCode(url, QRCodeGenerator.ECCLevel.M);
+            // 整数模块
+            var modules = Math.Max(1, data.ModuleMatrix.Count);
+            var pixelsPerModule = Math.Max(2, 200 / modules);
+            var png = new PngByteQRCode(data).GetGraphic(pixelsPerModule);
+            using var stream = new MemoryStream(png);
+            return new Bitmap(stream);
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[局域网通知] 二维码生成失败: {e.Message}");
+            return null;
+        }
+    }
+
     private static FASettingsExpander CardSwitch(string hexIcon, string header, string description, ConfigItem<bool> item)
     {
         var toggle = new ToggleSwitch { IsChecked = item.Value, OnContent = null, OffContent = null };
@@ -466,6 +675,15 @@ public partial class SettingsWindow : GlimpseonWindow
     /// <summary>页内提示条</summary>
     private static void Info(Panel host, FAInfoBarSeverity severity, string message, bool persist = false)
     {
+        // 同文案去重
+        foreach (var old in host.Children.OfType<FAInfoBar>().ToList())
+        {
+            if (old.Message == message)
+            {
+                old.IsOpen = false;
+                host.Children.Remove(old);
+            }
+        }
         var bar = new FAInfoBar
         {
             IsOpen = true,
@@ -489,6 +707,93 @@ public partial class SettingsWindow : GlimpseonWindow
         timer.Start();
     }
 
+    // 单槽提示
+    private void ShowLanToast(FAInfoBarSeverity severity, string title)
+    {
+        if (_toastHost is null)
+        {
+            return;
+        }
+        _toastTimer?.Stop();
+        if (_toast is not null)
+        {
+            _toastHost.Children.Remove(_toast);
+            _toast = null;
+        }
+        var bar = new FAInfoBar
+        {
+            Severity = severity,
+            Title = title,
+            IsOpen = true,
+            IsClosable = false,
+            MinWidth = 180,
+            MaxWidth = 380,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        _toastHost.Children.Add(bar);
+        _toast = bar;
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.2) };
+        _toastTimer.Tick += (_, _) =>
+        {
+            _toastTimer?.Stop();
+            if (!ReferenceEquals(_toast, bar))
+            {
+                return;
+            }
+            bar.IsOpen = false;
+            _toastHost.Children.Remove(bar);
+            _toast = null;
+        };
+        _toastTimer.Start();
+    }
+
+    // 就地反馈
+    private static void FlashCopied(Button button)
+    {
+        if (button.Tag is "copied")
+        {
+            return;
+        }
+        var panel = button.Content as StackPanel;
+        var glyph = panel?.Children.OfType<TextBlock>().FirstOrDefault();
+        var label = panel?.Children.OfType<TextBlock>().LastOrDefault();
+        var oldContent = button.Content as string;
+        var oldGlyph = glyph?.Text;
+        var oldLabel = label?.Text;
+        button.Tag = "copied";
+        if (glyph is not null)
+        {
+            glyph.Text = AppIcons.Check;
+        }
+        if (label is not null)
+        {
+            label.Text = Tr("settings.lan_copied");
+        }
+        if (oldContent is not null)
+        {
+            button.Content = Tr("settings.lan_copied");
+        }
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.6) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (glyph is not null && oldGlyph is not null)
+            {
+                glyph.Text = oldGlyph;
+            }
+            if (label is not null && oldLabel is not null)
+            {
+                label.Text = oldLabel;
+            }
+            if (oldContent is not null)
+            {
+                button.Content = oldContent;
+            }
+            button.Tag = null;
+        };
+        timer.Start();
+    }
+
     private static Color ParseColor(string? text) => TryParseColor(text, out var c) ? c : Colors.Gray;
 
     private static bool TryParseColor(string? text, out Color color)
@@ -507,6 +812,7 @@ public partial class SettingsWindow : GlimpseonWindow
     {
         _pages.Clear();
         _pages["general"] = Page(Tr("settings.general"), BuildGeneralPage());
+        _pages["notify"] = Page(Tr("navigation.notification"), BuildNotifyPage());
         _pages["time"] = Page(Tr("settings.time"), BuildTimePage());
         _pages["appearance"] = Page(Tr("settings.appearance"), BuildAppearancePage());
         _pages["weather"] = Page(Tr("settings.weather"), BuildWeatherPage());
@@ -524,6 +830,14 @@ public partial class SettingsWindow : GlimpseonWindow
             {
                 _currentTag = tag;
                 _navFrame.NavigateFromObject(page, new FAFrameNavigationOptions());
+                // 同步侧栏选中
+                var item = Nav.MenuItems.Concat(Nav.FooterMenuItems)
+                    .OfType<FANavigationViewItem>()
+                    .FirstOrDefault(i => (i.Tag as string) == tag);
+                if (item is not null && !ReferenceEquals(Nav.SelectedItem, item))
+                {
+                    Nav.SelectedItem = item;
+                }
             }
         }
         // 延迟切换
@@ -584,22 +898,6 @@ public partial class SettingsWindow : GlimpseonWindow
     {
         var stack = MakePageStack();
 
-        stack.Children.Add(SectionHeader(AppIcons.Bell, Tr("settings.group_notify")));
-        stack.Children.Add(CardCombo(FASymbol.Alert, Tr("settings.notify_distance"), Tr("settings.notify_distance_desc"),
-            Config.NotificationDistance,
-            new (string, string)[]
-            {
-                (Tr("settings.notify_near"), "near"),
-                (Tr("settings.notify_mid"), "classroom"),
-                (Tr("settings.notify_far"), "far"),
-            }));
-        stack.Children.Add(CardSpin("E8A1", Tr("settings.notify_max"), Tr("settings.notify_max_desc"),
-            Config.NotificationMaxActive, 1, 8));
-        stack.Children.Add(CardSpin("E7BA", Tr("settings.notify_rate"), Tr("settings.notify_rate_desc"),
-            Config.NotificationSourceRateLimit, 0, 200));
-        stack.Children.Add(CardSwitch(FASymbol.Alert, Tr("settings.notify_board"), Tr("settings.notify_board_desc"),
-            Config.NotificationSyncBoard));
-
         stack.Children.Add(SectionHeader(AppIcons.Power, Tr("settings.group_startup"), true));
         stack.Children.Add(CardSwitch(FASymbol.Play, Tr("wizard.auto_start"), Tr("wizard.auto_start_desc"), Config.AutoStart));
         stack.Children.Add(CardSwitch(FASymbol.View, Tr("wizard.auto_open_idle"), Tr("wizard.auto_open_idle_desc"), Config.AutoOpenOnIdle));
@@ -632,6 +930,30 @@ public partial class SettingsWindow : GlimpseonWindow
                 (Tr("settings.content.rotate_20"), "20分钟"),
                 (Tr("settings.content.rotate_30"), "30分钟"),
             }));
+
+        return stack;
+    }
+
+    // 通知页
+    private Control BuildNotifyPage()
+    {
+        var stack = MakePageStack();
+
+        stack.Children.Add(SectionHeader(AppIcons.Bell, Tr("settings.notify_group_onscreen"), true));
+        stack.Children.Add(CardSpin("E8A1", Tr("settings.notify_max"), Tr("settings.notify_max_desc"),
+            Config.NotificationMaxActive, 1, 8));
+        stack.Children.Add(CardSpin("E7BA", Tr("settings.notify_rate"), Tr("settings.notify_rate_desc"),
+            Config.NotificationSourceRateLimit, 0, 200));
+        stack.Children.Add(CardSwitch(FASymbol.Alert, Tr("settings.notify_board"), Tr("settings.notify_board_desc"),
+            Config.NotificationSyncBoard));
+
+        stack.Children.Add(SectionHeader(AppIcons.Globe, Tr("settings.lan_notify")));
+        stack.Children.Add(CardSwitch("E774", Tr("settings.lan_notify_switch"), Tr("settings.lan_notify_desc"),
+            Config.LanNotifyEnabled));
+        stack.Children.Add(CardSpin("E774", Tr("settings.lan_port"), Tr("settings.lan_port_desc"),
+            Config.LanNotifyPort, 1024, 65535));
+        stack.Children.Add(BuildLanAddressCard());
+
         return stack;
     }
 

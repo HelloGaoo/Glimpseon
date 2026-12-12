@@ -35,7 +35,6 @@ public partial class MainWindow : GlimpseonWindow
 {
     public HomeView HomeView { get; private set; } = null!;
     public WallpaperView WallpaperView { get; private set; } = null!;
-    public NotificationView NotificationView { get; private set; } = null!;
     public AutomationView AutomationView { get; private set; } = null!;
     public DownloadView DownloadView { get; private set; } = null!;
     public AboutView AboutView { get; private set; } = null!;
@@ -102,7 +101,6 @@ public partial class MainWindow : GlimpseonWindow
     {
         NavItemHome.Content = AppUtils.Tr("navigation.home");
         NavItemWallpaper.Content = AppUtils.Tr("navigation.wallpaper");
-        NavItemNotification.Content = AppUtils.Tr("navigation.notification");
         NavItemTimetable.Content = AppUtils.Tr("navigation.timetable");
         NavItemAutomation.Content = AppUtils.Tr("navigation.automation");
         NavItemDownload.Content = AppUtils.Tr("navigation.download");
@@ -115,7 +113,6 @@ public partial class MainWindow : GlimpseonWindow
     {
         HomeView = new HomeView(this);
         WallpaperView = new WallpaperView(this);
-        NotificationView = new NotificationView(this);
         AutomationView = new AutomationView();
         DownloadView = new DownloadView();
         AboutView = new AboutView();
@@ -131,7 +128,6 @@ public partial class MainWindow : GlimpseonWindow
     private Control PageFor(string tag) => tag switch
     {
         "wallpaper" => WallpaperView,
-        "notification" => NotificationView,
         "automation" => AutomationView,
         "download" => DownloadView,
         "about" => AboutView,

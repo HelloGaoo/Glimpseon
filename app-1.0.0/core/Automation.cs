@@ -602,9 +602,6 @@ public static class AutomationRegistry
                 case "wallpaper":
                     main.Nav.SelectedItem = main.NavItemWallpaper;
                     break;
-                case "notification":
-                    main.Nav.SelectedItem = main.NavItemNotification;
-                    break;
                 case "automation":
                     main.Nav.SelectedItem = main.NavItemAutomation;
                     break;

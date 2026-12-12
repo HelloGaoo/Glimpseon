@@ -1,4 +1,4 @@
-﻿{
+{
   "_meta": {
     "language": "English",
     "locale": "en_US",
@@ -885,18 +885,30 @@
     "fold_detail": "Details",
     "fold_log_options": "Log options",
     "week_start_not_set": "No start date yet",
-    "group_notify": "Notifications",
-    "notify_distance": "Viewing distance",
-    "notify_distance_desc": "Scales notification text for back-row distance",
+    "notify_group_onscreen": "On-screen notifications",
     "notify_max": "Max on screen",
     "notify_max_desc": "Maximum simultaneous notifications",
     "notify_rate": "Source rate limit",
     "notify_rate_desc": "Max per source per minute",
     "notify_board": "Sync to board",
-    "notify_board_desc": "Write Error and above to the announcement board",
-    "notify_near": "Near 3 m",
-    "notify_mid": "Classroom",
-    "notify_far": "Far 10 m"
+    "notify_board_desc": "Write every notification type to the board",
+    "lan_notify": "LAN notifications",
+    "lan_notify_switch": "Enable LAN notifications",
+    "lan_notify_desc": "Send from a phone on the same Wi-Fi",
+    "lan_port": "Port",
+    "lan_port_desc": "Port for phone access; changing it restarts the service",
+    "lan_url": "Address",
+    "lan_url_desc": "Phone and PC on the same Wi-Fi — open it in a browser",
+    "lan_copy_short": "Copy",
+    "lan_qr_short": "QR",
+    "lan_copy": "Copy address",
+    "lan_qr": "QR code",
+    "lan_qr_desc": "Phone and PC on the same Wi-Fi\nScan, then open it in a browser",
+    "lan_copy_failed": "Copy failed",
+    "lan_qr_title": "Scan to open",
+    "lan_close": "Close",
+    "lan_copied": "Copied",
+    "lan_url_empty": "Enable to show address"
   },
   "weather": {
     "high": "High",

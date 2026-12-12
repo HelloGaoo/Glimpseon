@@ -1,4 +1,4 @@
-// Glimpseon
+﻿// Glimpseon
 // Copyright (C) 2026 HelloGaoo
 //
 // This program is free software: you can redistribute it and/or modify
@@ -192,6 +192,60 @@ internal static class Native
         {
             Glimpseon.Core.Log.Error($"[WIN32] 睡眠失败: {e.Message}");
         }
+    }
+
+    // 脱离作业启动
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateProcess(string? lpApplicationName, string lpCommandLine,
+        IntPtr lpProcessAttributes, IntPtr lpThreadAttributes, bool bInheritHandles, uint dwCreationFlags,
+        IntPtr lpEnvironment, string? lpCurrentDirectory, ref StartupInfo lpStartupInfo,
+        out ProcessInformation lpProcessInformation);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+
+    private const uint CreateBreakawayFromJob = 0x01000000;
+    private const uint CreateNoWindow = 0x08000000;
+    private const uint Infinite = 0xFFFFFFFF;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct StartupInfo
+    {
+        public int cb;
+        public string? lpReserved;
+        public string? lpDesktop;
+        public string? lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2;
+        public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInformation
+    {
+        public IntPtr hProcess, hThread;
+        public int dwProcessId, dwThreadId;
+    }
+
+    /// <summary>脱离作业对象启动</summary>
+    public static int StartDetached(string exe, string arguments)
+    {
+        var si = new StartupInfo { cb = Marshal.SizeOf<StartupInfo>() };
+        var cmd = $"\"{exe}\" {arguments}";
+        if (!CreateProcess(null, cmd, IntPtr.Zero, IntPtr.Zero, false, CreateBreakawayFromJob | CreateNoWindow,
+                IntPtr.Zero, null, ref si, out var pi))
+        {
+            Log.Debug($"[进程] 脱离作业启动失败: {Marshal.GetLastWin32Error()}");
+            return -1;
+        }
+        WaitForSingleObject(pi.hProcess, Infinite);
+        GetExitCodeProcess(pi.hProcess, out var code);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        return (int)code;
     }
 
     // 媒体内存读取

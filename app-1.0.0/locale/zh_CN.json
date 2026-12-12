@@ -1,4 +1,4 @@
-﻿{
+{
   "_meta": {
     "language": "简体中文",
     "locale": "zh_CN",
@@ -885,18 +885,30 @@
     "fold_detail": "自定义细节",
     "fold_log_options": "日志选项",
     "week_start_not_set": "尚未设置开学日期",
-    "group_notify": "通知",
-    "notify_distance": "观看距离",
-    "notify_distance_desc": "通知字号按教室后排距离放大",
+    "notify_group_onscreen": "同屏通知",
     "notify_max": "同屏通知数",
     "notify_max_desc": "同时展示的通知上限",
     "notify_rate": "来源限流",
     "notify_rate_desc": "每个来源每分钟最多条数",
     "notify_board": "同步到公告板",
-    "notify_board_desc": "错误级以上通知写入公告板",
-    "notify_near": "近 3 米",
-    "notify_mid": "标准教室",
-    "notify_far": "远 10 米"
+    "notify_board_desc": "所有类型的通知都写入公告板",
+    "lan_notify": "局域网通知",
+    "lan_notify_switch": "启用局域网通知",
+    "lan_notify_desc": "同一 Wi-Fi 下用手机网页发送通知",
+    "lan_port": "服务端口",
+    "lan_port_desc": "手机访问端口，修改后服务会重启",
+    "lan_url": "访问地址",
+    "lan_url_desc": "手机与电脑连同一 Wi-Fi，用浏览器打开",
+    "lan_copy_short": "复制",
+    "lan_qr_short": "二维码",
+    "lan_copy": "复制地址",
+    "lan_qr": "二维码",
+    "lan_qr_desc": "手机与电脑需在同一 Wi-Fi\n扫码后用浏览器打开",
+    "lan_copy_failed": "复制失败",
+    "lan_qr_title": "扫码打开",
+    "lan_close": "关闭",
+    "lan_copied": "已复制",
+    "lan_url_empty": "启用后显示地址"
   },
   "weather": {
     "high": "最高",

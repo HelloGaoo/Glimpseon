@@ -1,4 +1,4 @@
-// Glimpseon
+﻿// Glimpseon
 // Copyright (C) 2026 HelloGaoo
 //
 // This program is free software: you can redistribute it and/or modify
@@ -23,14 +23,11 @@ namespace Glimpseon.Core;
 public static class NotificationLayout
 {
     // 基准字号
-    public static double BaseFont(string mode, double height)
+    public static double BaseFont(double height)
     {
-        var (ratio, min, maxRatio) = mode switch
-        {
-            "near" => (0.020, 16.0, 0.028),
-            "far" => (0.043, 28.0, 0.055),
-            _ => (0.030, 20.0, 0.040),
-        };
+        const double ratio = 0.030;
+        const double min = 20.0;
+        const double maxRatio = 0.040;
         return Math.Max(min, Math.Min(height * ratio, height * maxRatio));
     }
 

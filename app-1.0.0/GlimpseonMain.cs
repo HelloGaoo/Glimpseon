@@ -1,4 +1,4 @@
-// Glimpseon
+﻿// Glimpseon
 // Copyright (C) 2026 HelloGaoo
 //
 // This program is free software: you can redistribute it and/or modify
@@ -79,11 +79,12 @@ internal static class GlimpseonMain
 
             // 崩溃退出释放互斥体
             AppDomain.CurrentDomain.ProcessExit += (_, _) => AppUtils.ReleaseSingleInstance();
-            // 退出时清理媒体源
+            // 退出清理
             AppDomain.CurrentDomain.ProcessExit += (_, _) =>
             {
                 try
                 {
+                    LanNotificationService.Stop();
                     MediaServices.Close();
                 }
                 catch (Exception e)
@@ -107,6 +108,7 @@ internal static class GlimpseonMain
 
             AppUtils.InitTranslation();
             AppUtils.ApplyLanguageFromConfig();
+            LanNotificationService.Initialize();
 
             Common.ApplyAccentColor(Common.ParseAccentColor(Config.ThemeColor.Value));
 

@@ -39,11 +39,6 @@
           <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE91B;" FontSize="20" />
         </fa:FANavigationViewItem.IconSource>
       </fa:FANavigationViewItem>
-      <fa:FANavigationViewItem x:Name="NavItemNotification" Tag="notification">
-        <fa:FANavigationViewItem.IconSource>
-          <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE15F;" FontSize="20" />
-        </fa:FANavigationViewItem.IconSource>
-      </fa:FANavigationViewItem>
       <fa:FANavigationViewItem x:Name="NavItemTimetable" Tag="timetable">
         <fa:FANavigationViewItem.IconSource>
           <fa:FAFontIconSource FontFamily="Segoe Fluent Icons" Glyph="&#xE163;" FontSize="20" />

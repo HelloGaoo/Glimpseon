@@ -1,4 +1,4 @@
-// Glimpseon
+﻿// Glimpseon
 // Copyright (C) 2026 HelloGaoo
 //
 // This program is free software: you can redistribute it and/or modify
@@ -169,8 +169,7 @@ public sealed class NotificationCenter
         ScheduleSave();
         Pump();
         // 公告板同步
-        if (req.Severity is NotificationSeverity.Critical or NotificationSeverity.Error
-            && Config.NotificationSyncBoard.Value)
+        if (Config.NotificationSyncBoard.Value)
         {
             Announcements.Append(req.Content);
         }

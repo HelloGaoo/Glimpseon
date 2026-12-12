@@ -1,4 +1,4 @@
-﻿{
+{
   "_meta": {
     "language": "繁體中文",
     "locale": "zh_TW",
@@ -885,18 +885,30 @@
     "fold_detail": "自訂細節",
     "fold_log_options": "日誌選項",
     "week_start_not_set": "尚未設定開學日期",
-    "group_notify": "通知",
-    "notify_distance": "觀看距離",
-    "notify_distance_desc": "通知字號按教室後排距離放大",
+    "notify_group_onscreen": "同屏通知",
     "notify_max": "同屏通知數",
     "notify_max_desc": "同時展示的通知上限",
     "notify_rate": "來源限流",
     "notify_rate_desc": "每個來源每分鐘最多條數",
     "notify_board": "同步到公告欄",
-    "notify_board_desc": "錯誤級以上通知寫入公告欄",
-    "notify_near": "近 3 公尺",
-    "notify_mid": "標準教室",
-    "notify_far": "遠 10 公尺"
+    "notify_board_desc": "所有類型的通知都寫入公告欄",
+    "lan_notify": "區域網路通知",
+    "lan_notify_switch": "啟用區域網路通知",
+    "lan_notify_desc": "同一 Wi-Fi 下用手機網頁傳送通知",
+    "lan_port": "服務連接埠",
+    "lan_port_desc": "手機存取連接埠，修改後服務會重啟",
+    "lan_url": "存取網址",
+    "lan_url_desc": "手機與電腦連同一 Wi-Fi，用瀏覽器開啟",
+    "lan_copy_short": "複製",
+    "lan_qr_short": "二維碼",
+    "lan_copy": "複製網址",
+    "lan_qr": "二維碼",
+    "lan_qr_desc": "手機與電腦需在同一 Wi-Fi\n掃碼後用瀏覽器開啟",
+    "lan_copy_failed": "複製失敗",
+    "lan_qr_title": "掃碼開啟",
+    "lan_close": "關閉",
+    "lan_copied": "已複製",
+    "lan_url_empty": "啟用後顯示網址"
   },
   "weather": {
     "high": "最高",

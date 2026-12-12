@@ -1,4 +1,4 @@
-// Glimpseon
+﻿// Glimpseon
 // Copyright (C) 2026 HelloGaoo
 //
 // This program is free software: you can redistribute it and/or modify
@@ -197,6 +197,7 @@ public sealed record NotificationRequest
     public string Id { get; init; } = "";
     public string Source { get; init; } = "";
     public string SourceId { get; init; } = "";
+    public string SourceName { get; init; } = "";
     public string Channel { get; init; } = "default";
     public NotificationPriority Priority { get; init; } = NotificationPriority.Normal;
     public NotificationSeverity Severity { get; init; } = NotificationSeverity.Info;
@@ -296,10 +297,14 @@ public abstract class NotifPopupWindow : Window
 
     protected bool IsDark => ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
 
+    protected string SourceText => string.IsNullOrWhiteSpace(Request.SourceName)
+        ? SourceLabel(Request.Source)
+        : Request.SourceName;
+
     // 字号来源
     protected double BaseFont(double height) => Request.HasFontSize
         ? Math.Clamp(Request.FontSize, 10, 96)
-        : NotificationLayout.BaseFont(Config.NotificationDistance.Value, height);
+        : NotificationLayout.BaseFont(height);
 
     /// <summary>工作区</summary>
     protected (PixelRect Px, double Scale, double W, double H) Metrics()
@@ -466,7 +471,7 @@ public sealed class ScrollBannerWindow : NotifPopupWindow
 
         var source = new TextBlock
         {
-            Text = SourceLabel(Request.Source),
+            Text = SourceText,
             FontSize = NotificationLayout.Meta(b),
             Opacity = 0.72,
             VerticalAlignment = VerticalAlignment.Center,
@@ -632,10 +637,8 @@ public sealed class FullscreenPopupWindow : NotifPopupWindow
         // 云母窗口
         RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
         ShowActivated = true;
-        // DWM 材质
-        WindowDecorations = WindowDecorations.BorderOnly;
-        ExtendClientAreaToDecorationsHint = true;
-        ExtendClientAreaTitleBarHeightHint = 0;
+        // 无边框
+        WindowDecorations = WindowDecorations.None;
         TransparencyLevelHint = OperatingSystem.IsWindows() && Environment.OSVersion.Version.Build >= 22000
             ?
             [
@@ -694,10 +697,12 @@ public sealed class FullscreenPopupWindow : NotifPopupWindow
                 Foreground = new SolidColorBrush(accent),
             },
         };
-        // 标题优先
+        // 发送人优先
         var source = new TextBlock
         {
-            Text = string.IsNullOrWhiteSpace(Request.Title) ? SourceLabel(Request.Source) : Request.Title,
+            Text = !string.IsNullOrWhiteSpace(Request.SourceName)
+                ? Request.SourceName
+                : string.IsNullOrWhiteSpace(Request.Title) ? SourceText : Request.Title,
             FontSize = statusSize * 1.15,
             FontWeight = global::Avalonia.Media.FontWeight.SemiBold,
             Opacity = 0.86,
@@ -859,16 +864,56 @@ public sealed class FullscreenPopupWindow : NotifPopupWindow
             });
         }
 
-        var hero = new Grid
+        var compact = slots?.Metric is null && (slots?.Facts?.Count ?? 0) == 0;
+        Control hero;
+        if (compact)
         {
-            ColumnDefinitions = stacked ? new ColumnDefinitions("1.35*,1*") : new ColumnDefinitions("1.5*,1*"),
-            Margin = new Thickness(b * 0.9, b * 0.45, b * 0.9, b * 0.35),
-        };
-        heroLeft.Margin = new Thickness(0, 0, NotificationLayout.Gap(b), 0);
-        Grid.SetColumn(heroLeft, 0);
-        Grid.SetColumn(metricStack, 1);
-        hero.Children.Add(heroLeft);
-        hero.Children.Add(metricStack);
+            var announcement = new StackPanel
+            {
+                Spacing = b * 0.42,
+                MaxWidth = sw * 0.72,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            announcement.Children.Add(new TextBlock
+            {
+                Text = headline,
+                FontSize = NotificationLayout.FullscreenTitle(b) * 1.45,
+                FontWeight = global::Avalonia.Media.FontWeight.Bold,
+                Foreground = new SolidColorBrush(ink),
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
+                MaxLines = 3,
+            });
+            if (!string.IsNullOrWhiteSpace(subline))
+            {
+                announcement.Children.Add(new TextBlock
+                {
+                    Text = subline,
+                    FontSize = bodySize * 1.55,
+                    FontWeight = global::Avalonia.Media.FontWeight.Medium,
+                    Foreground = new SolidColorBrush(ink, 0.82),
+                    TextWrapping = TextWrapping.Wrap,
+                    TextAlignment = TextAlignment.Center,
+                    MaxLines = 4,
+                });
+            }
+            hero = new Grid { Children = { announcement } };
+        }
+        else
+        {
+            var heroGrid = new Grid
+            {
+                ColumnDefinitions = stacked ? new ColumnDefinitions("1.35*,1*") : new ColumnDefinitions("1.5*,1*"),
+                Margin = new Thickness(b * 0.9, b * 0.45, b * 0.9, b * 0.35),
+            };
+            heroLeft.Margin = new Thickness(0, 0, NotificationLayout.Gap(b), 0);
+            Grid.SetColumn(heroLeft, 0);
+            Grid.SetColumn(metricStack, 1);
+            heroGrid.Children.Add(heroLeft);
+            heroGrid.Children.Add(metricStack);
+            hero = heroGrid;
+        }
 
         // 信息带
         var facts = slots?.Facts ?? [];
@@ -1111,6 +1156,8 @@ public sealed class CornerPopupWindow : NotifPopupWindow
         var (_, _, sw, sh) = Metrics();
         var b = BaseFont(sh);
         _cardWidth = NotificationLayout.CornerWidth(sw, b);
+        // 固定宽度
+        Width = _cardWidth;
         var severity = Request.Severity;
         var accent = NotificationPalette.Severity(severity);
         var ink = TextColor.ToLowerInvariant() == "#ffffff" && !dark
@@ -1174,13 +1221,40 @@ public sealed class CornerPopupWindow : NotifPopupWindow
         }
         textStack.Children.Add(new TextBlock
         {
-            Text = $"{SourceLabel(Request.Source)} · {(Request.CreatedAt == default ? DateTime.Now : Request.CreatedAt):HH:mm}",
+            Text = $"{SourceText} · {(Request.CreatedAt == default ? DateTime.Now : Request.CreatedAt):HH:mm}",
             FontSize = Math.Max(18, b * 0.55),
             Foreground = new SolidColorBrush(ink, 0.55),
         });
 
-        var close = Glimpseon.UI.CardTheme.IconButton(
-            Glimpseon.UI.AppIcons.Close, 44, false, () => dark, iconFont: true);
+        var closeGlyph = new TextBlock
+        {
+            Text = Glimpseon.UI.AppIcons.Close,
+            FontFamily = Glimpseon.UI.AppIcons.Family,
+            FontSize = 13,
+            Foreground = new SolidColorBrush(ink, 0.55),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var close = new Border
+        {
+            Width = 30,
+            Height = 30,
+            CornerRadius = new CornerRadius(8),
+            Background = Brushes.Transparent,
+            Cursor = new Cursor(StandardCursorType.Hand),
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = closeGlyph,
+        };
+        close.PointerEntered += (_, _) =>
+        {
+            close.Background = new SolidColorBrush(dark ? Color.FromArgb(16, 255, 255, 255) : Color.FromArgb(12, 0, 0, 0));
+            closeGlyph.Foreground = new SolidColorBrush(ink, 0.9);
+        };
+        close.PointerExited += (_, _) =>
+        {
+            close.Background = Brushes.Transparent;
+            closeGlyph.Foreground = new SolidColorBrush(ink, 0.55);
+        };
         close.PointerReleased += (_, e) =>
         {
             e.Handled = true;
@@ -1435,6 +1509,44 @@ public class NotificationManager
             {
                 return false;
             }
+            // 中文音色
+            try
+            {
+                var tokens = type.InvokeMember("GetVoices", System.Reflection.BindingFlags.InvokeMethod, null, voice, [""]);
+                if (tokens is not null)
+                {
+                    var tokensType = tokens.GetType();
+                    var count = Convert.ToInt32(tokensType.InvokeMember("Count", System.Reflection.BindingFlags.GetProperty, null, tokens, null));
+                    for (var i = 1; i <= count; i++) // 1-based
+                    {
+                        try
+                        {
+                            var token = tokensType.InvokeMember("Item", System.Reflection.BindingFlags.InvokeMethod, null, tokens, [i]);
+                            if (token is null)
+                            {
+                                continue;
+                            }
+                            var language = token.GetType()
+                                .InvokeMember("GetAttribute", System.Reflection.BindingFlags.InvokeMethod, null, token, ["Language"]) as string;
+                            if (language != "804")
+                            {
+                                continue;
+                            }
+                            type.InvokeMember("Voice", System.Reflection.BindingFlags.SetProperty, null, voice, [token]);
+                            break;
+                        }
+                        catch (Exception e)
+                        {
+                            // 引擎未注册
+                            Log.Debug($"[TTS] 音色 {i} 不可用: {e.Message}");
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Debug($"[TTS] 中文音色选择失败，用默认音色: {e.Message}");
+            }
             type.InvokeMember("Speak", System.Reflection.BindingFlags.InvokeMethod, null, voice, [text, 0]);
             return true;
         }
@@ -1451,6 +1563,13 @@ public class NotificationManager
         formatted = (delta >= 0 ? "+" : "") + delta + "%";
     }
 
+    // 单行化
+    private static string OneLine(string text)
+    {
+        var one = text.Replace("\r", " ").Replace("\n", " ").Trim();
+        return one.Length > 200 ? one[..200] : one;
+    }
+
     private void SpeakText(string text)
     {
         if (_ttsVoice == "done")
@@ -1458,9 +1577,10 @@ public class NotificationManager
             Log.Info("TTS 已禁用");
             return;
         }
-        // SAPI 数字
-        if (text.Length is > 0 and <= 4 && text.All(char.IsDigit) && TrySpeakLocal(text))
+        // 短数字走 SAPI
+        if (text.Length is > 0 and <= 4 && text.All(char.IsDigit))
         {
+            _ = Task.Run(() => TrySpeakLocal(text));
             return;
         }
         FormatTtsPercent(_ttsRate, out var rate);
@@ -1473,37 +1593,55 @@ public class NotificationManager
             await TtsGate.WaitAsync();
             var tempDir = Path.GetTempPath();
             var textFile = Path.Combine(tempDir, $"tts_text_{Guid.NewGuid().ToString("N")[..8]}.txt");
-            var tempFile = Path.Combine(tempDir, $"tts_{Guid.NewGuid().ToString("N")[..8]}.mp3");
+            var audioFile = Path.Combine(tempDir, $"tts_{Guid.NewGuid().ToString("N")[..8]}.mp3");
             try
             {
                 await File.WriteAllTextAsync(textFile, text);
-                var args = $"--voice {voice} --rate {rate} --volume {volume} -f \"{textFile}\" --write-media \"{tempFile}\"";
+                var args = $"--voice {voice} --rate {rate} --volume {volume} -f \"{textFile}\" --write-media \"{audioFile}\"";
 
                 var venvPython = Path.Combine(Paths.DataRoot, "tts-venv", "Scripts", "python.exe");
-                var (ok, err) = File.Exists(venvPython)
-                    ? await RunProcessAsync(venvPython, $"-m edge_tts {args}")
-                    : (false, "");
-                if (!ok)
+                var candidates = new List<(string File, string Arguments)>();
+                if (File.Exists(venvPython))
                 {
-                    (ok, err) = await RunProcessAsync("python", $"-m edge_tts {args}");
+                    candidates.Add((venvPython, $"-m edge_tts {args}"));
+                }
+                candidates.Add(("python", $"-m edge_tts {args}"));
+                candidates.Add(("edge-tts", args));
+
+                var failures = new List<string>();
+                var ok = false;
+                foreach (var (file, arguments) in candidates)
+                {
+                    var (attemptOk, attemptErr) = await RunShellAsync(file, arguments, audioFile);
+                    if (attemptOk)
+                    {
+                        ok = true;
+                        break;
+                    }
+                    failures.Add($"{file}: {OneLine(attemptErr)}");
                 }
                 if (!ok)
                 {
-                    (ok, err) = await RunProcessAsync("edge-tts", args);
-                }
-                if (!ok || !File.Exists(tempFile))
-                {
-                    Log.Error($"TTS 生成失败: {err}");
-                    TryDelete(tempFile);
+                    TryDelete(audioFile);
+                    // 失败回退 SAPI
+                    var detail = string.Join(" | ", failures);
+                    if (TrySpeakLocal(text))
+                    {
+                        Log.Info($"[TTS] edge-tts 不可用，回退系统语音: {OneLine(detail)}");
+                    }
+                    else
+                    {
+                        Log.Error($"TTS 生成失败且本地语音不可用: {OneLine(detail)}");
+                    }
                     return;
                 }
-                Log.Debug($"TTS 已合成 {text.Length}字符 {tempFile}");
-                await PlayAudioAsync(tempFile);
+                Log.Debug($"TTS 已合成 {text.Length}字符 {audioFile}");
+                await PlayAudioAsync(audioFile);
             }
             catch (Exception e)
             {
                 Log.Error($"TTS 生成失败: {e.Message}");
-                TryDelete(tempFile);
+                TryDelete(audioFile);
             }
             finally
             {
@@ -1526,29 +1664,34 @@ public class NotificationManager
         SpeakText(text);
     }
 
-    private static async Task<(bool Ok, string Error)> RunProcessAsync(string fileName, string arguments)
+    // 脱离作业对象
+    private static async Task<(bool Ok, string Error)> RunShellAsync(string fileName, string arguments, string expectedFile)
     {
+        // 作业对象拒绝
+        var detached = await Task.Run(() => Native.StartDetached(fileName, arguments));
+        if (detached >= 0)
+        {
+            var produced = File.Exists(expectedFile) ? new FileInfo(expectedFile).Length : 0;
+            return produced > 0 ? (true, "") : (false, $"exit={detached} 产物 {produced}B");
+        }
         try
         {
-            using var proc = new Process
+            using var proc = Process.Start(new ProcessStartInfo
             {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = fileName,
-                    Arguments = arguments,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardError = true,
-                    RedirectStandardOutput = true,
-                },
-            };
-            proc.Start();
-            var errTask = proc.StandardError.ReadToEndAsync();
-            var outTask = proc.StandardOutput.ReadToEndAsync();
+                FileName = fileName,
+                Arguments = arguments,
+                UseShellExecute = true,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+            });
+            if (proc is null)
+            {
+                return (false, $"{fileName}: 进程未创建");
+            }
             await proc.WaitForExitAsync();
-            var err = await errTask;
-            await outTask;
-            return (proc.ExitCode == 0, err);
+            var code = proc.ExitCode;
+            var size = File.Exists(expectedFile) ? new FileInfo(expectedFile).Length : 0;
+            return size > 0 ? (true, "") : (false, $"exit={code} 产物 {size}B");
         }
         catch (Exception e)
         {
