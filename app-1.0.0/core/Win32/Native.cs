@@ -207,9 +207,14 @@ internal static class Native
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
+
     private const uint CreateBreakawayFromJob = 0x01000000;
     private const uint CreateNoWindow = 0x08000000;
-    private const uint Infinite = 0xFFFFFFFF;
+    private const uint WaitObject0 = 0x00000000;
+    private const uint WaitTimeout = 0x00000102;
+    private const uint WaitFailed = 0xFFFFFFFF;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct StartupInfo
@@ -230,22 +235,56 @@ internal static class Native
         public int dwProcessId, dwThreadId;
     }
 
+    public enum DetachedStatus
+    {
+        Exited,
+        Failed,
+        TimedOut,
+    }
+
+    public readonly record struct DetachedResult(DetachedStatus Status, int ExitCode, int Win32Error);
+
     /// <summary>脱离作业对象启动</summary>
-    public static int StartDetached(string exe, string arguments)
+    public static DetachedResult StartDetached(string exe, string arguments, int timeoutMs)
     {
         var si = new StartupInfo { cb = Marshal.SizeOf<StartupInfo>() };
         var cmd = $"\"{exe}\" {arguments}";
         if (!CreateProcess(null, cmd, IntPtr.Zero, IntPtr.Zero, false, CreateBreakawayFromJob | CreateNoWindow,
                 IntPtr.Zero, null, ref si, out var pi))
         {
-            Log.Debug($"[进程] 脱离作业启动失败: {Marshal.GetLastWin32Error()}");
-            return -1;
+            var error = Marshal.GetLastWin32Error();
+            Log.Warning($"[进程] 脱离作业启动失败: {error}");
+            return new DetachedResult(DetachedStatus.Failed, -1, error);
         }
-        WaitForSingleObject(pi.hProcess, Infinite);
-        GetExitCodeProcess(pi.hProcess, out var code);
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
-        return (int)code;
+        try
+        {
+            var wait = WaitForSingleObject(pi.hProcess, (uint)Math.Max(1, timeoutMs));
+            if (wait == WaitTimeout)
+            {
+                TerminateProcess(pi.hProcess, 1);
+                WaitForSingleObject(pi.hProcess, 5000);
+                Log.Warning($"[进程] 启动超时 {timeoutMs}ms，已终止: {exe}");
+                return new DetachedResult(DetachedStatus.TimedOut, -1, 0);
+            }
+            if (wait == WaitFailed)
+            {
+                var error = Marshal.GetLastWin32Error();
+                Log.Warning($"[进程] 等待退出失败: {error}");
+                return new DetachedResult(DetachedStatus.Failed, -1, error);
+            }
+            if (wait != WaitObject0)
+            {
+                Log.Warning($"[进程] 等待返回未知状态: {wait}");
+                return new DetachedResult(DetachedStatus.Failed, -1, (int)wait);
+            }
+            GetExitCodeProcess(pi.hProcess, out var code);
+            return new DetachedResult(DetachedStatus.Exited, (int)code, 0);
+        }
+        finally
+        {
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+        }
     }
 
     // 媒体内存读取

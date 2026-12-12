@@ -1622,12 +1622,18 @@ public class NotificationManager
         var voice = _ttsVoice;
         _ = Task.Run(async () =>
         {
-            await TtsGate.WaitAsync();
-            var tempDir = Path.GetTempPath();
-            var textFile = Path.Combine(tempDir, $"tts_text_{Guid.NewGuid().ToString("N")[..8]}.txt");
-            var audioFile = Path.Combine(tempDir, $"tts_{Guid.NewGuid().ToString("N")[..8]}.mp3");
+            if (!await TtsGate.WaitAsync(TimeSpan.FromSeconds(60)))
+            {
+                Log.Warning("TTS 队列等待超时，跳过本次播报");
+                return;
+            }
+            var textFile = "";
+            var audioFile = "";
             try
             {
+                var tempDir = Path.GetTempPath();
+                textFile = Path.Combine(tempDir, $"tts_text_{Guid.NewGuid().ToString("N")[..8]}.txt");
+                audioFile = Path.Combine(tempDir, $"tts_{Guid.NewGuid().ToString("N")[..8]}.mp3");
                 await File.WriteAllTextAsync(textFile, text);
                 var args = $"--voice {voice} --rate {rate} --volume {volume} -f \"{textFile}\" --write-media \"{audioFile}\"";
 
@@ -1668,7 +1674,8 @@ public class NotificationManager
                     return;
                 }
                 Log.Debug($"TTS 已合成 {text.Length}字符 {audioFile}");
-                await PlayAudioAsync(audioFile);
+                var playbackTimeout = TimeSpan.FromSeconds(Math.Clamp(20 + text.Length * 0.3, 30, 150));
+                await PlayAudioAsync(audioFile, playbackTimeout);
             }
             catch (Exception e)
             {
@@ -1699,12 +1706,22 @@ public class NotificationManager
     // 脱离作业对象
     private static async Task<(bool Ok, string Error)> RunShellAsync(string fileName, string arguments, string expectedFile)
     {
+        // 清掉上一次候选留下的半截产物
+        TryDelete(expectedFile);
+        const int timeoutMs = 15000;
         // 作业对象拒绝
-        var detached = await Task.Run(() => Native.StartDetached(fileName, arguments));
-        if (detached >= 0)
+        var detached = await Task.Run(() => Native.StartDetached(fileName, arguments, timeoutMs));
+        if (detached.Status == Native.DetachedStatus.Exited)
         {
             var produced = File.Exists(expectedFile) ? new FileInfo(expectedFile).Length : 0;
-            return produced > 0 ? (true, "") : (false, $"exit={detached} 产物 {produced}B");
+            return detached.ExitCode == 0 && produced > 4096
+                ? (true, "")
+                : (false, $"exit={detached.ExitCode} 产物 {produced}B");
+        }
+        if (detached.Status == Native.DetachedStatus.TimedOut)
+        {
+            TryDelete(expectedFile);
+            return (false, $"{fileName}: 超时 {timeoutMs / 1000}s");
         }
         try
         {
@@ -1720,10 +1737,27 @@ public class NotificationManager
             {
                 return (false, $"{fileName}: 进程未创建");
             }
-            await proc.WaitForExitAsync();
+            using var timeout = new CancellationTokenSource(timeoutMs);
+            try
+            {
+                await proc.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                try
+                {
+                    proc.Kill(entireProcessTree: true);
+                }
+                catch (Exception e)
+                {
+                    Log.Debug($"[TTS] 终止超时进程失败: {e.Message}");
+                }
+                TryDelete(expectedFile);
+                return (false, $"{fileName}: 超时 {timeoutMs / 1000}s");
+            }
             var code = proc.ExitCode;
             var size = File.Exists(expectedFile) ? new FileInfo(expectedFile).Length : 0;
-            return size > 0 ? (true, "") : (false, $"exit={code} 产物 {size}B");
+            return code == 0 && size > 4096 ? (true, "") : (false, $"exit={code} 产物 {size}B");
         }
         catch (Exception e)
         {
@@ -1735,9 +1769,9 @@ public class NotificationManager
     private string _currentAudioFile = "";
 
     // 串行播放
-    private Task PlayAudioAsync(string filePath)
+    private async Task PlayAudioAsync(string filePath, TimeSpan timeout)
     {
-        var completion = new TaskCompletionSource();
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Dispatcher.UIThread.Post(() =>
         {
             try
@@ -1749,21 +1783,28 @@ public class NotificationManager
                 }
                 _currentAudioFile = filePath;
 
-                _player = new Windows.Media.Playback.MediaPlayer();
-                _player.MediaEnded += (_, _) =>
+                var player = new Windows.Media.Playback.MediaPlayer();
+                _player = player;
+                player.MediaEnded += (_, _) =>
                 {
                     completion.TrySetResult();
-                    OffAudio();
+                    if (ReferenceEquals(_player, player))
+                    {
+                        OffAudio();
+                    }
                 };
-                _player.MediaFailed += (_, args) =>
+                player.MediaFailed += (_, args) =>
                 {
                     Log.Error($"播放失败: {args.ErrorMessage}");
                     completion.TrySetResult();
-                    OffAudio();
+                    if (ReferenceEquals(_player, player))
+                    {
+                        OffAudio();
+                    }
                 };
-                _player.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(filePath));
+                player.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(filePath));
                 Log.Info($"播放 TTS {filePath}");
-                _player.Play();
+                player.Play();
             }
             catch (Exception e)
             {
@@ -1772,7 +1813,12 @@ public class NotificationManager
                 OffAudio();
             }
         });
-        return completion.Task;
+        var finished = await Task.WhenAny(completion.Task, Task.Delay(timeout));
+        if (finished != completion.Task)
+        {
+            Log.Warning($"播放超时 {timeout.TotalSeconds:F0}s: {filePath}");
+            Dispatcher.UIThread.Post(OffAudio);
+        }
     }
 
     // 关闭播放 清理临时文件
@@ -1789,20 +1835,21 @@ public class NotificationManager
 
     private void StopPlayer()
     {
-        if (_player is not null)
+        var player = _player;
+        _player = null;
+        if (player is null)
         {
-            try
-            {
-                _player.Pause();
-                _player.Source = null;
-            }
-            catch (Exception e)
-            {
-
-                Glimpseon.Core.Log.Debug($"[通知] 资源释放失败: {e.Message}");
-                // 释放失败忽略
-            }
-            _player = null;
+            return;
+        }
+        try
+        {
+            player.Pause();
+            player.Source = null;
+            player.Dispose();
+        }
+        catch (Exception e)
+        {
+            Glimpseon.Core.Log.Debug($"[通知] 资源释放失败: {e.Message}");
         }
     }
 

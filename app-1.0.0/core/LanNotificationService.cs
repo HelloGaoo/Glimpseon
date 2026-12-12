@@ -28,12 +28,23 @@ public static class LanNotificationService
 {
     private const int MaxHeader = 16 * 1024;
     private const int MaxBody = 64 * 1024;
+    private const int MaxPinFailures = 5;
+    private static readonly TimeSpan PinLockout = TimeSpan.FromSeconds(60);
     private static readonly object Gate = new();
+    private static readonly object PinGate = new();
+    private static readonly Dictionary<string, PinFailureState> PinFailures = new(StringComparer.Ordinal);
     private static TcpListener? _listener;
     private static CancellationTokenSource? _cts;
     private static int _restarting;
     private static bool _initialized;
     private static string? _fixedPin;
+
+    private sealed class PinFailureState
+    {
+        public int Count;
+        public DateTime LockedUntilUtc;
+        public DateTime LastSeenUtc;
+    }
 
     public static bool IsRunning { get; private set; }
     public static int Port { get; private set; }
@@ -95,6 +106,8 @@ public static class LanNotificationService
         {
             return;
         }
+        TcpListener? listener = null;
+        CancellationTokenSource? cts = null;
         try
         {
             Stop();
@@ -104,25 +117,44 @@ public static class LanNotificationService
             }
             var pin = EnsurePin();
             var port = Math.Clamp(Config.LanNotifyPort.Value, 1024, 65535);
-            var listener = new TcpListener(IPAddress.Any, port);
+            listener = new TcpListener(IPAddress.Any, port);
             listener.Start(64);
-            var cts = new CancellationTokenSource();
+            cts = new CancellationTokenSource();
+            var ownedListener = listener;
+            var ownedCts = cts;
             lock (Gate)
             {
-                _listener = listener;
-                _cts = cts;
+                _listener = ownedListener;
+                _cts = ownedCts;
                 Pin = pin;
                 Port = port;
                 LastError = "";
                 IsRunning = true;
             }
-            _ = Task.Run(() => AcceptLoopAsync(listener, cts.Token));
+            // 所有权交给接受循环，失败时由本地清理
+            listener = null;
+            cts = null;
+            _ = Task.Run(() => AcceptLoopAsync(ownedListener, ownedCts));
             Log.Info($"[局域网通知] 监听 0.0.0.0:{port}");
         }
         catch (Exception e)
         {
-            LastError = e.Message;
-            IsRunning = false;
+            try
+            {
+                listener?.Stop();
+            }
+            catch
+            {
+                // 忽略
+            }
+            cts?.Dispose();
+            lock (Gate)
+            {
+                _listener = null;
+                _cts = null;
+                IsRunning = false;
+                LastError = e.Message;
+            }
             Log.Warning($"[局域网通知] 启动失败: {e.Message}");
         }
         finally
@@ -152,7 +184,7 @@ public static class LanNotificationService
         {
             // 忽略
         }
-        cts?.Dispose();
+        // CTS 由接受循环在客户端处理完后释放
     }
 
     private static string EnsurePin()
@@ -232,28 +264,75 @@ public static class LanNotificationService
         return list.Count > 0 ? list : ["127.0.0.1"];
     }
 
-    private static async Task AcceptLoopAsync(TcpListener listener, CancellationToken token)
+    private static async Task AcceptLoopAsync(TcpListener listener, CancellationTokenSource cts)
     {
-        while (!token.IsCancellationRequested)
+        var token = cts.Token;
+        var handlers = new List<Task>();
+        var failures = 0;
+        try
         {
-            TcpClient client;
+            while (!token.IsCancellationRequested)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await listener.AcceptTcpClientAsync(token);
+                    failures = 0;
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+                catch (SocketException e)
+                {
+                    if (token.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    failures++;
+                    lock (Gate)
+                    {
+                        LastError = e.Message;
+                    }
+                    Log.Warning($"[局域网通知] 接受连接失败({failures}): {e.Message}");
+                    try
+                    {
+                        await Task.Delay(Math.Min(5000, 500 * failures), token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                    continue;
+                }
+                handlers.RemoveAll(t => t.IsCompleted);
+                handlers.Add(HandleClientAsync(client, token));
+            }
+        }
+        finally
+        {
             try
             {
-                client = await listener.AcceptTcpClientAsync(token);
+                await Task.WhenAll(handlers);
             }
-            catch (OperationCanceledException)
+            catch
             {
-                return;
+                // 忽略
             }
-            catch (ObjectDisposedException)
+            lock (Gate)
             {
-                return;
+                if (ReferenceEquals(_cts, cts))
+                {
+                    _cts = null;
+                    _listener = null;
+                    IsRunning = false;
+                }
             }
-            catch (SocketException)
-            {
-                return;
-            }
-            _ = Task.Run(() => HandleClientAsync(client, token), token);
+            cts.Dispose();
         }
     }
 
@@ -311,9 +390,8 @@ public static class LanNotificationService
             {
                 pin = QueryValue(query, "pin");
             }
-            if (!PinEquals(pin))
+            if (!await AuthorizeAsync(stream, pin, ClientIp(client), token))
             {
-                await WriteJsonAsync(stream, 401, new { ok = false, error = "访问码错误" }, token);
                 return;
             }
             var snapshot = NotificationCenter.Instance.Snapshot("lan", 30);
@@ -341,7 +419,7 @@ public static class LanNotificationService
 
     private static async Task HandleSendAsync(NetworkStream stream, HttpRequest request, TcpClient client, CancellationToken token)
     {
-        var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "lan";
+        var remote = ClientIp(client);
         JsonDocument document;
         try
         {
@@ -361,9 +439,8 @@ public static class LanNotificationService
             {
                 pin = GetString(root, "pin");
             }
-            if (!PinEquals(pin))
+            if (!await AuthorizeAsync(stream, pin, remote, token))
             {
-                await WriteJsonAsync(stream, 401, new { ok = false, error = "访问码错误" }, token);
                 return;
             }
 
@@ -436,6 +513,84 @@ public static class LanNotificationService
             }
             await WriteJsonAsync(stream, 200, new { ok = true, id }, token);
             Log.Info($"[局域网通知] {remote} {title}: {content[..Math.Min(30, content.Length)]}");
+        }
+    }
+
+    private static string ClientIp(TcpClient client) =>
+        (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "lan";
+
+    private static async Task<bool> AuthorizeAsync(NetworkStream stream, string pin, string remote, CancellationToken token)
+    {
+        if (!PinAllowed(remote))
+        {
+            await WriteJsonAsync(stream, 429, new { ok = false, error = "尝试次数过多，请稍后再试" }, token);
+            return false;
+        }
+        if (PinEquals(pin))
+        {
+            lock (PinGate)
+            {
+                PinFailures.Remove(remote);
+            }
+            return true;
+        }
+        lock (PinGate)
+        {
+            PrunePinFailures();
+            if (!PinFailures.TryGetValue(remote, out var state))
+            {
+                state = new PinFailureState();
+                PinFailures[remote] = state;
+            }
+            state.Count++;
+            state.LastSeenUtc = DateTime.UtcNow;
+            if (state.Count >= MaxPinFailures)
+            {
+                state.Count = 0;
+                state.LockedUntilUtc = DateTime.UtcNow.Add(PinLockout);
+            }
+        }
+        await WriteJsonAsync(stream, 401, new { ok = false, error = "访问码错误" }, token);
+        return false;
+    }
+
+    private static bool PinAllowed(string remote)
+    {
+        lock (PinGate)
+        {
+            PrunePinFailures();
+            if (!PinFailures.TryGetValue(remote, out var state))
+            {
+                return true;
+            }
+            if (state.LockedUntilUtc > DateTime.UtcNow)
+            {
+                return false;
+            }
+            if (state.LockedUntilUtc != default)
+            {
+                state.LockedUntilUtc = default;
+                state.Count = 0;
+            }
+            return true;
+        }
+    }
+
+    // 调用方持有 PinGate
+    private static void PrunePinFailures()
+    {
+        if (PinFailures.Count < 64)
+        {
+            return;
+        }
+        var now = DateTime.UtcNow;
+        foreach (var key in PinFailures
+                     .Where(p => now - p.Value.LastSeenUtc > TimeSpan.FromMinutes(10)
+                                 && p.Value.LockedUntilUtc <= now)
+                     .Select(p => p.Key)
+                     .ToList())
+        {
+            PinFailures.Remove(key);
         }
     }
 
