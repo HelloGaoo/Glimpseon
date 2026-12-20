@@ -67,6 +67,7 @@ internal static class ControlPrewarm
         }
         finally
         {
+            panel.Children.Clear();
             root.Children.Remove(panel);
         }
         GlimpseonMain.JankLog($"[JANK] ControlPrewarm {watch.ElapsedMilliseconds}ms");
