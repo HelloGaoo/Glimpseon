@@ -8,12 +8,12 @@ echo   Glimpseon build
 echo ============================================
 echo.
 
-echo [1/5] Stopping running instances...
+echo [1/4] Stopping running instances...
 taskkill /F /IM GlimpseonMain.exe >nul 2>&1
 taskkill /F /IM Glimpseon.exe >nul 2>&1
 ping -n 2 127.0.0.1 >nul
 
-echo [2/5] Building app + plugins (extra args: %*)...
+echo [2/4] Building app + tools (extra args: %*)...
 echo.
 dotnet build Glimpseon.slnx -v q --nologo --no-incremental %*
 if errorlevel 1 (
@@ -26,24 +26,14 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [3/5] Checking plugin output...
-if not exist "data\plugins\com.hellogaaoo.earthquake\EarthquakeWarning.dll" (
-    echo ##########  PLUGIN MISSING  ##########
-    echo Plugin project did not deploy to data\plugins\com.hellogaaoo.earthquake.
-    echo.
-    pause
-    exit /b 1
-)
-echo     data\plugins\com.hellogaaoo.earthquake\EarthquakeWarning.dll    OK
-
 echo.
-echo [4/5] Artifacts:
-for %%F in ("Glimpseon.exe" "app-1.0.0\GlimpseonMain.exe" "app-1.0.0\GlimpseonMain.dll" "app-1.0.0\Glimpseon.Sdk.dll" "data\plugins\com.hellogaaoo.earthquake\EarthquakeWarning.dll") do (
+echo [3/4] Artifacts:
+for %%F in ("Glimpseon.exe" "app-1.0.0\GlimpseonMain.exe" "app-1.0.0\GlimpseonMain.dll" "app-1.0.0\Glimpseon.Sdk.dll") do (
     if exist "%%~F" for %%T in ("%%~F") do echo     %%~F    %%~tT
 )
 
 echo.
-echo [5/5] Smoke regression...
+echo [4/4] Smoke regression...
 if /i "%SKIP_SMOKE%"=="1" (
     echo     SKIP_SMOKE=1 skipped
 ) else (
@@ -68,6 +58,6 @@ echo.
 echo ##########  BUILD OK  ##########
 echo   launcher : dotnet\Glimpseon.exe
 echo   app      : dotnet\app-1.0.0\GlimpseonMain.exe
-echo   plugin   : dotnet\data\plugins\com.hellogaaoo.earthquake\EarthquakeWarning.dll
+echo   tools    : tools\PluginPublisher.App\bin\Debug\net10.0-windows10.0.19041.0\PluginPublisher.exe
 echo.
 pause

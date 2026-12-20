@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""Glimpseon 冒烟回归脚本.
+# Glimpseon
+# Copyright (C) 2026 HelloGaoo
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-隔离数据目录启动主程序, 等待启动完成并采样, 然后终止进程,
-校验启动耗时 / 组件加载数 / JANK 帧间隔 / ERROR 日志数量.
+"""Glimpseon 冒烟回归.
 
-用法:
-    python tools/smoke-test.py [--exe app-1.0.0/GlimpseonMain.exe] [--keep]
-
-环境变量阈值:
-    SMOKE_MAX_STARTUP     启动总耗时上限秒数 (默认 12)
-    SMOKE_MAX_GAP         单帧间隔上限毫秒 (默认 200)
-    SMOKE_MIN_COMPONENTS  组件加载数下限 (默认 1)
-    SMOKE_SETTLE_SECONDS  启动完成后额外采样秒数 (默认 5)
+用法: python tools/smoke-test.py [--exe PATH] [--keep]
+环境变量: SMOKE_MAX_STARTUP / SMOKE_MAX_GAP / SMOKE_MIN_COMPONENTS / SMOKE_SETTLE_SECONDS
 """
 
 from __future__ import annotations
@@ -97,12 +104,12 @@ def main() -> int:
     data_dir = root / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
 
-    # 沿用现有配置 (组件布局/开关) 其余数据落隔离目录
+    # 复用配置
     src_config = REPO_ROOT / "data" / "config"
     if src_config.is_dir():
         shutil.copytree(src_config, data_dir / "config", dirs_exist_ok=True)
 
-    # 布局期望组件数
+    # 布局期望
     expected_widgets: int | None = None
     layout_path = data_dir / "config" / "home_layout.json"
     try:
@@ -164,7 +171,6 @@ def main() -> int:
     lines = log_text.splitlines()
     failures: list[str] = []
 
-    # 启动耗时
     match = RE_STARTUP.search(log_text)
     if not match:
         failures.append("缺少启动耗时日志")
@@ -176,7 +182,6 @@ def main() -> int:
         if not ok:
             failures.append(f"启动耗时 {startup_seconds:.2f}s 超过上限 {max_startup:.1f}s")
 
-    # 组件加载数
     widget_matches = RE_WIDGETS.findall(log_text)
     if not widget_matches:
         failures.append("缺少组件加载日志")
@@ -195,7 +200,6 @@ def main() -> int:
         if not ok:
             failures.append(f"组件加载数 {widgets} 不等于期望 {expect_text}")
 
-    # 插件扫描
     plugin_matches = RE_PLUGINS.findall(log_text)
     if plugin_matches:
         scanned, loaded, failed = (int(x) for x in plugin_matches[-1])
@@ -206,7 +210,6 @@ def main() -> int:
     else:
         print("[WARN] 插件扫描: 未记录")
 
-    # JANK 帧间隔
     jank_started = "[JANK] ShowStart" in log_text
     gaps = [int(x) for x in RE_GAP.findall(log_text)]
     worst = max(gaps) if gaps else 0
@@ -217,7 +220,6 @@ def main() -> int:
     if worst > max_gap:
         failures.append(f"帧间隔 {worst}ms 超过上限 {max_gap}ms")
 
-    # 错误日志
     errors = [line for line in lines if "|ERROR|" in line or "|CRITICAL|" in line]
     ok = len(errors) == 0
     print(f"[{'PASS' if ok else 'FAIL'}] 错误日志: {len(errors)} 条")

@@ -1,0 +1,114 @@
+<Window x:Class="Glimpseon.PluginPublisher.MainWindow"
+        xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Glimpseon 插件发布工具"
+        Width="1000" Height="820"
+        MinWidth="860" MinHeight="680"
+        WindowStartupLocation="CenterScreen">
+  <Grid Margin="14" RowDefinitions="Auto,*,Auto,128">
+    <StackPanel Grid.Row="0" Spacing="2" Margin="0,0,0,6">
+      <TextBlock Text="Glimpseon 插件发布" FontSize="22" FontWeight="SemiBold" />
+      <TextBlock Text="独立插件仓库构建、打包、提交标签、GitHub Release 与插件索引更新"
+                 FontSize="12" Opacity="0.65" />
+    </StackPanel>
+
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,0,4,0">
+      <StackPanel Spacing="7" Margin="0,0,10,0">
+        <Border CornerRadius="8" Padding="10" BorderThickness="1"
+                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                Background="{DynamicResource ControlFillColorDefaultBrush}">
+          <StackPanel Spacing="6">
+            <TextBlock Text="插件仓库" FontSize="14" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBox x:Name="RepoBox" Grid.Column="0" Watermark="选择独立插件仓库本地目录"
+                       TextChanged="OnRepoBoxChanged" />
+              <Button x:Name="BrowseRepoBtn" Grid.Column="1" Content="浏览…" Click="OnBrowseRepo" />
+            </Grid>
+            <TextBlock x:Name="RepoInfoText" Text="未选择插件仓库" FontSize="12" Opacity="0.75"
+                       TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="*,160" ColumnSpacing="8">
+              <TextBox x:Name="RepoSlugBox" Grid.Column="0" Watermark="作者/仓库名称"
+                       LostFocus="OnRepoSlugLostFocus" />
+              <TextBox x:Name="BranchBox" Grid.Column="1" Text="main" Watermark="分支" />
+            </Grid>
+            <CheckBox x:Name="CreateRepoCheck" Content="仓库不存在时自动创建并推送（未配置 origin 时使用上面的作者/仓库名称）" />
+          </StackPanel>
+        </Border>
+
+        <Border CornerRadius="8" Padding="10" BorderThickness="1"
+                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                Background="{DynamicResource ControlFillColorDefaultBrush}">
+          <StackPanel Spacing="6">
+            <TextBlock Text="版本与打包" FontSize="14" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBox x:Name="SdkBox" Grid.Column="0" Watermark="Glimpseon.Sdk.csproj 路径（留空按同级目录自动探测）" />
+              <Button x:Name="BrowseSdkBtn" Grid.Column="1" Content="浏览…" Click="OnBrowseSdk" />
+            </Grid>
+            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*" ColumnSpacing="8">
+              <TextBox x:Name="VersionBox" Grid.Column="0" Width="130" Watermark="版本号，如 1.1.0" />
+              <Button x:Name="BumpPatchBtn" Grid.Column="1" Content="补丁 +1" Click="OnBumpPatch" />
+              <Button x:Name="BumpMinorBtn" Grid.Column="2" Content="次版本 +1" Click="OnBumpMinor" />
+              <Button x:Name="BumpMajorBtn" Grid.Column="3" Content="主版本 +1" Click="OnBumpMajor" />
+              <CheckBox x:Name="UpdateExistingCheck" Grid.Column="4"
+                        Content="更新当前版本（覆盖 Release 资产并更新索引）"
+                        IsCheckedChanged="OnUpdateExistingChanged" />
+            </Grid>
+            <TextBox x:Name="AssetNameBox" Watermark="资产文件名（留空为 插件id.gplugin）" />
+            <Grid ColumnDefinitions="150,*" ColumnSpacing="8">
+              <TextBox x:Name="CommitMessageBox" Grid.Column="0" Text="SDK更新" Watermark="提交与标签说明" />
+              <TextBox x:Name="ReleaseTitleBox" Grid.Column="1" Watermark="Release 标题（留空使用 v版本号）" />
+            </Grid>
+            <TextBox x:Name="ReleaseNotesBox" Text="SDK更新" AcceptsReturn="True" TextWrapping="Wrap"
+                     MinHeight="44" Watermark="Release 说明" />
+          </StackPanel>
+        </Border>
+
+        <Border CornerRadius="8" Padding="10" BorderThickness="1"
+                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                Background="{DynamicResource ControlFillColorDefaultBrush}">
+          <StackPanel Spacing="6">
+            <TextBlock Text="插件索引与 GitHub 认证" FontSize="14" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="*,140,Auto" ColumnSpacing="8">
+              <TextBox x:Name="IndexRepoBox" Grid.Column="0" Text="HelloGaoo/Glimpseon-Plugins" Watermark="索引仓库 作者/仓库名称"
+                       LostFocus="OnIndexRepoLostFocus" />
+              <TextBox x:Name="IndexBranchBox" Grid.Column="1" Text="main" Watermark="索引分支" />
+              <CheckBox x:Name="UpdateIndexCheck" Grid.Column="2" Content="更新索引" IsChecked="True" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBox x:Name="TokenBox" Grid.Column="0" PasswordChar="●"
+                       Watermark="GitHub Token（留空则读取 GITHUB_TOKEN 或本机 Git 凭据）" />
+              <Button x:Name="ReadCredBtn" Grid.Column="1" Content="读取本机凭据" Click="OnReadCredential" />
+            </Grid>
+            <TextBlock x:Name="TokenHintText" Text="Token 仅保存在本次会话内存中，不会写入设置文件或日志"
+                       FontSize="12" Opacity="0.65" />
+            <CheckBox x:Name="PurgeCdnCheck" Content="更新索引后刷新 jsDelivr 缓存" IsChecked="True" />
+            <CheckBox x:Name="DryRunCheck" Content="预演（仅校验、构建、打包，不写入仓库和远端）" />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+
+    <Grid Grid.Row="2" Margin="0,8,0,8" RowDefinitions="Auto,Auto" RowSpacing="6">
+      <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+        <Button x:Name="PublishBtn" Grid.Column="0" Content="发布 / 更新" Classes="accent"
+                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnPublish" />
+        <Button x:Name="CancelBtn" Grid.Column="1" Content="取消" IsEnabled="False" Click="OnCancel" />
+        <Button x:Name="OpenArtifactBtn" Grid.Column="2" Content="打开产物目录" Click="OnOpenArtifact" />
+      </Grid>
+      <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+        <ProgressBar x:Name="ProgressBar" Grid.Column="0" Minimum="0" Maximum="9" Value="0" MinHeight="4"
+                     VerticalAlignment="Center" />
+        <TextBlock x:Name="StatusText" Grid.Column="1" Text="就绪" FontSize="12" VerticalAlignment="Center"
+                   MaxWidth="420" TextTrimming="CharacterEllipsis" />
+      </Grid>
+    </Grid>
+
+    <Border Grid.Row="3" CornerRadius="8" BorderThickness="1" Padding="2"
+            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+            Background="{DynamicResource ControlFillColorDefaultBrush}">
+      <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+               FontFamily="Consolas" FontSize="12" BorderThickness="0" Background="Transparent"
+               VerticalContentAlignment="Top" />
+    </Border>
+  </Grid>
+</Window>

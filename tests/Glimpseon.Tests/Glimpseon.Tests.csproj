@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\app-1.0.0\GlimpseonMain.csproj" />
+    <ProjectReference Include="..\..\tools\PluginPublisher.Core\PluginPublisher.Core.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,4 +1,4 @@
-// Glimpseon SDK
+// Glimpseon
 // Copyright (C) 2026 HelloGaoo
 //
 // This program is free software: you can redistribute it and/or modify
@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-// 插件基类与上下文
+// 插件上下文
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia.Controls;

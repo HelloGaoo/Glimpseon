@@ -89,7 +89,7 @@ data/
 | locale/zh_CN.json 等 | 修改 | settings.plugins.* 与 market 词条 三语言 |
 | docs/plugin-system.md | 新建 | 本文档 |
 | docs/core-modules.md 等 | 修改 | 增插件模块条目与目录说明 |
-| examples/PluginSample/ | 新建 | 示例插件工程 (独立 csproj 不入宿主编译) |
+| HelloGaoo/Glimpseon-Sample | 独立仓库 | 示例插件工程 (引用 SDK) |
 
 ## 4 manifest.json 规范
 
@@ -542,12 +542,11 @@ zh_CN 基准 (zh_TW/en_US 键集完全一致, 新增/删除词条三语同步)
 - dotnet build app-1.0.0/GlimpseonMain.csproj 零警告零错误
 - 杀存留 GlimpseonMain 进程后重启验证 (taskkill 需脱离沙箱)
 
-### 14.2 示例插件 examples/PluginSample
+### 14.2 示例插件 HelloGaoo/Glimpseon-Sample
 
-- 独立 csproj: net10.0-windows10.0.19041.0 类库 ProjectReference `sdk/Glimpseon.Sdk/Glimpseon.Sdk.csproj` (`Private=false`)
-- 产出目录不包含 `Glimpseon.Sdk.dll` 运行时由宿主程序集提供
-- 打包必须带 **dll + deps.json + manifest.json** (缺 deps.json 时插件私有依赖解析不到; 当前仓库里的 pkg/*.gplugin 只含 dll, 换包时补上)
-- 产出 .gplugin 包另测导入链路
+- 独立仓库 csproj: net10.0-windows10.0.19041.0 类库 ProjectReference `sdk/Glimpseon.Sdk/Glimpseon.Sdk.csproj` (`Private=false`)
+- 产出目录不含 `Glimpseon.Sdk.dll` 运行时由宿主提供
+- `PluginPublisher` 打包 dll + deps.json + manifest.json + README/icon 为 .gplugin
 
 ### 14.3 手工验证清单
 
