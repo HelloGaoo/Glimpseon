@@ -601,6 +601,288 @@ public partial class SettingsWindow : GlimpseonWindow
         return card;
     }
 
+    private Control BuildLanToolsCard()
+    {
+        var shareFlyout = new Flyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
+        var shareBtn = LanActionButton("\uE72D", Tr("settings.lan_share"), Tr("settings.lan_share_desc"));
+        shareBtn.Click += async (_, _) => await ShareFilesAsync(shareFlyout, shareBtn);
+        var folderFlyout = new Flyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
+        var folderBtn = LanActionButton("\uE8B7", Tr("settings.lan_share_folder"), Tr("settings.lan_share_folder_desc"));
+        folderBtn.Click += async (_, _) => await ShareFolderAsync(folderFlyout, folderBtn);
+
+        var clipBtn = LanActionButton("\uE8C8", Tr("settings.lan_push_clip"), Tr("settings.lan_push_clip_desc"));
+        clipBtn.Click += async (_, _) =>
+        {
+            try
+            {
+                var text = "";
+                if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard && await clipboard.TryGetDataAsync() is { } data)
+                {
+                    text = await data.TryGetTextAsync() ?? "";
+                }
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    ShowLanToast(FAInfoBarSeverity.Warning, Tr("settings.lan_push_clip_empty"));
+                    return;
+                }
+                if (LanNotificationService.PushClipboard(text))
+                {
+                    ShowLanToast(FAInfoBarSeverity.Success, Tr("settings.lan_push_clip_ok"));
+                }
+                else
+                {
+                    ShowLanToast(FAInfoBarSeverity.Error, Tr("settings.lan_push_clip_fail"));
+                }
+            }
+            catch
+            {
+                ShowLanToast(FAInfoBarSeverity.Error, Tr("settings.lan_push_clip_fail"));
+            }
+        };
+
+        var openBtn = LanActionButton("\uE838", Tr("settings.lan_open_inbox"), Tr("settings.lan_open_inbox_desc"));
+        openBtn.Click += (_, _) =>
+        {
+            try
+            {
+                var dir = LanNotificationService.InboxDirectory;
+                Directory.CreateDirectory(dir);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+            }
+            catch (Exception e)
+            {
+                ShowLanToast(FAInfoBarSeverity.Error, e.Message);
+            }
+        };
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        row.Children.Add(shareBtn);
+        row.Children.Add(folderBtn);
+        row.Children.Add(clipBtn);
+        row.Children.Add(openBtn);
+        var scroll = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            Content = row,
+        };
+        return Card("E774", Tr("settings.lan_tools"), Tr("settings.lan_tools_desc"), scroll);
+    }
+
+    private async Task ShareFilesAsync(Flyout flyout, Control anchor)
+    {
+        if (!LanNotificationService.IsRunning)
+        {
+            ShowLanToast(FAInfoBarSeverity.Warning, Tr("settings.lan_need_enabled"));
+            return;
+        }
+        var top = TopLevel.GetTopLevel(this);
+        if (top?.StorageProvider is null)
+        {
+            return;
+        }
+        IReadOnlyList<IStorageFile> files;
+        try
+        {
+            files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = Tr("settings.lan_share_pick"),
+                AllowMultiple = true,
+            });
+        }
+        catch (Exception e)
+        {
+            ShowLanToast(FAInfoBarSeverity.Error, e.Message);
+            return;
+        }
+        if (files.Count == 0)
+        {
+            return;
+        }
+        var paths = new List<string>();
+        foreach (var file in files)
+        {
+            try
+            {
+                var path = file.Path.LocalPath;
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    paths.Add(path);
+                }
+            }
+            catch
+            {
+                // 非本地文件
+            }
+        }
+        await PresentSharesAsync(paths, flyout, anchor);
+    }
+
+    private async Task ShareFolderAsync(Flyout flyout, Control anchor)
+    {
+        if (!LanNotificationService.IsRunning)
+        {
+            ShowLanToast(FAInfoBarSeverity.Warning, Tr("settings.lan_need_enabled"));
+            return;
+        }
+        var top = TopLevel.GetTopLevel(this);
+        if (top?.StorageProvider is null)
+        {
+            return;
+        }
+        IReadOnlyList<IStorageFolder> folders;
+        try
+        {
+            folders = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = Tr("settings.lan_share_pick_folder"),
+                AllowMultiple = false,
+            });
+        }
+        catch (Exception e)
+        {
+            ShowLanToast(FAInfoBarSeverity.Error, e.Message);
+            return;
+        }
+        if (folders.Count == 0)
+        {
+            return;
+        }
+        var paths = new List<string>();
+        foreach (var folder in folders)
+        {
+            try
+            {
+                var path = folder.Path.LocalPath;
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    paths.Add(path);
+                }
+            }
+            catch
+            {
+                // 非本地目录
+            }
+        }
+        await PresentSharesAsync(paths, flyout, anchor);
+    }
+
+    private async Task PresentSharesAsync(IReadOnlyList<string> paths, Flyout flyout, Control anchor)
+    {
+        IReadOnlyList<LanShareInfo>? shares;
+        try
+        {
+            shares = LanNotificationService.ShareFiles(paths);
+        }
+        catch (Exception e)
+        {
+            ShowLanToast(FAInfoBarSeverity.Error, e.Message);
+            return;
+        }
+        if (shares is null)
+        {
+            ShowLanToast(FAInfoBarSeverity.Warning, Tr("settings.lan_need_enabled"));
+            return;
+        }
+        if (shares.Count == 0)
+        {
+            ShowLanToast(FAInfoBarSeverity.Warning, Tr("settings.lan_share_empty"));
+            return;
+        }
+        flyout.Content = BuildLanSharesPanel(shares, flyout);
+        flyout.ShowAt(anchor);
+        ShowLanToast(FAInfoBarSeverity.Success, Tr("settings.lan_share_ok"));
+    }
+
+    private Control BuildLanSharesPanel(IReadOnlyList<LanShareInfo> shares, Flyout flyout)
+    {
+        var stack = new StackPanel { Spacing = 8, Width = 280 };
+        stack.Children.Add(new TextBlock { Text = Tr("settings.lan_share_title"), FontSize = 16, FontWeight = FontWeight.SemiBold });
+        if (CreateQr(shares[0].Url) is { } bitmap)
+        {
+            var image = new Image
+            {
+                Source = bitmap,
+                Stretch = Stretch.None,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.None);
+            stack.Children.Add(image);
+        }
+        stack.Children.Add(new TextBlock
+        {
+            Text = Tr("settings.lan_share_qr_desc"),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.7,
+        });
+        foreach (var share in shares.Take(6))
+        {
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6 };
+            var name = new TextBlock
+            {
+                Text = share.IsDirectory ? share.Name + "/" : share.Name,
+                FontSize = 12,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(name, 0);
+            var copy = new Button
+            {
+                Content = Tr("settings.lan_copy_short"),
+                FontSize = 12,
+                Height = 28,
+                Padding = new Thickness(8, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            copy.Click += async (_, _) =>
+            {
+                try
+                {
+                    if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+                    {
+                        await clipboard.SetTextAsync(share.Url);
+                        ShowLanToast(FAInfoBarSeverity.Success, Tr("settings.lan_copied"));
+                    }
+                }
+                catch
+                {
+                    ShowLanToast(FAInfoBarSeverity.Error, Tr("settings.lan_copy_failed"));
+                }
+            };
+            Grid.SetColumn(copy, 1);
+            row.Children.Add(name);
+            row.Children.Add(copy);
+            stack.Children.Add(row);
+        }
+        if (shares.Count > 6)
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = string.Format(Tr("settings.lan_share_more"), shares.Count - 6),
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                Opacity = 0.6,
+            });
+        }
+        stack.Children.Add(new TextBlock
+        {
+            Text = Tr("settings.lan_share_list_hint"),
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.55,
+        });
+        var close = new Button { Content = Tr("settings.lan_close"), MinWidth = 84 };
+        close.Click += (_, _) => flyout.Hide();
+        stack.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Children = { close },
+        });
+        return stack;
+    }
+
     private static Button LanActionButton(string glyph, string label, string tip)
     {
         var button = new Button
@@ -1163,6 +1445,12 @@ public partial class SettingsWindow : GlimpseonWindow
         var stack = MakePageStack();
 
         stack.Children.Add(SectionHeader(AppIcons.Bell, Tr("settings.notify_group_onscreen"), true));
+        stack.Children.Add(CardCombo("E7E8", Tr("settings.notify_corner_mode"), Tr("settings.notify_corner_mode_desc"), Config.NotificationCornerMode,
+            new (string, string)[]
+            {
+                (Tr("settings.notify_corner_system"), "system"),
+                (Tr("settings.notify_corner_builtin"), "builtin"),
+            }));
         stack.Children.Add(CardSpin("E8A1", Tr("settings.notify_max"), Tr("settings.notify_max_desc"),
             Config.NotificationMaxActive, 1, 8));
         stack.Children.Add(CardSpin("E7BA", Tr("settings.notify_rate"), Tr("settings.notify_rate_desc"),
@@ -1176,8 +1464,72 @@ public partial class SettingsWindow : GlimpseonWindow
         stack.Children.Add(CardSpin("E774", Tr("settings.lan_port"), Tr("settings.lan_port_desc"),
             Config.LanNotifyPort, 1024, 65535));
         stack.Children.Add(BuildLanAddressCard());
+        stack.Children.Add(BuildLanToolsCard());
+        stack.Children.Add(BuildSystemDndCard());
 
         return stack;
+    }
+
+    private Control BuildSystemDndCard()
+    {
+        var status = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Opacity = 0.75 };
+        var button = LanActionButton("\uE708", Tr("settings.dnd_turn_off"), Tr("settings.dnd_turn_off_tip"));
+        var checking = false;
+        async Task SyncAsync()
+        {
+            if (checking)
+            {
+                return;
+            }
+            checking = true;
+            try
+            {
+                var profile = await Task.Run(SystemDnd.ReadActiveProfile);
+                var active = SystemDnd.IsRestricted(profile);
+                status.Text = active ? Tr("settings.dnd_on") : Tr("settings.dnd_off");
+                button.IsEnabled = active;
+            }
+            finally
+            {
+                checking = false;
+            }
+        }
+        button.Click += async (_, _) =>
+        {
+            button.IsEnabled = false;
+            var result = await Task.Run(SystemDnd.TurnOff);
+            await SyncAsync();
+            if (!result.Ok)
+            {
+                ShowLanToast(FAInfoBarSeverity.Error, Tr("settings.dnd_off_failed"));
+            }
+            else if (!result.WasActive)
+            {
+                ShowLanToast(FAInfoBarSeverity.Informational, Tr("settings.dnd_off_inactive"));
+            }
+            else if (result.StillActive)
+            {
+                ShowLanToast(FAInfoBarSeverity.Warning, Tr("settings.dnd_still_active"));
+            }
+            else
+            {
+                ShowLanToast(FAInfoBarSeverity.Success, Tr("settings.dnd_off_ok"));
+            }
+        };
+        _ = SyncAsync();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        timer.Tick += (_, _) => _ = SyncAsync();
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { status, button },
+        };
+        var card = Card("E708", Tr("settings.dnd_title"), Tr("settings.dnd_desc"), row);
+        card.AttachedToVisualTree += (_, _) => timer.Start();
+        card.DetachedFromVisualTree += (_, _) => timer.Stop();
+        return card;
     }
 
     /// <summary>开学日期</summary>

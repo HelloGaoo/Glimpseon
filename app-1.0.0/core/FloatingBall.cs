@@ -354,6 +354,25 @@ internal static class Audio
         ep?.SetMasterVolumeLevelScalar((float)Math.Clamp(volume, 0, 1), ref _ctx);
     }
 
+    public static bool Muted
+    {
+        get
+        {
+            var ep = Endpoint();
+            if (ep is null || ep.GetMute(out var muted) != 0)
+            {
+                return false;
+            }
+            return muted;
+        }
+    }
+
+    public static void SetMute(bool muted)
+    {
+        var ep = Endpoint();
+        ep?.SetMute(muted, ref _ctx);
+    }
+
     private static readonly object EndpointLock = new();
 
     private static IAudioEndpointVolume? Endpoint()
@@ -423,5 +442,11 @@ internal static class Audio
         int SetMasterVolumeLevelScalar(float level, ref Guid ctx);
         int GetMasterVolumeLevel(out float level);
         int GetMasterVolumeLevelScalar(out float level);
+        int SetChannelVolumeLevel(uint channel, float level, ref Guid ctx);
+        int SetChannelVolumeLevelScalar(uint channel, float level, ref Guid ctx);
+        int GetChannelVolumeLevel(uint channel, out float level, ref Guid ctx);
+        int GetChannelVolumeLevelScalar(uint channel, out float level, ref Guid ctx);
+        int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid ctx);
+        int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
     }
 }

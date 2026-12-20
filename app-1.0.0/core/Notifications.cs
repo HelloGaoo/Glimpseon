@@ -1140,7 +1140,7 @@ public sealed class CornerPopupWindow : NotifPopupWindow
         var dark = IsDark;
         var (_, _, sw, sh) = Metrics();
         var b = BaseFont(sh);
-        _cardWidth = NotificationLayout.CornerWidth(sw, b);
+        _cardWidth = NotificationLayout.CornerWidth(sw);
         // 固定宽度
         Width = _cardWidth;
         var severity = Request.Severity;

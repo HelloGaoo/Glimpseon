@@ -550,6 +550,7 @@ public static class Config
     public static readonly ConfigItem<int> DownloadItemsPerPage = new("Download", "ItemsPerPage", 8, min: 4, max: 40);
 
     // Notification
+    public static readonly ConfigItem<string> NotificationCornerMode = new("Notification", "CornerMode", "system", options: new string[] { "system", "builtin" });
     public static readonly ConfigItem<bool> NotificationSyncBoard = new("Notification", "SyncToBoard", false);
     public static readonly ConfigItem<bool> LanNotifyEnabled = new("Notification", "LanEnabled", false);
     public static readonly ConfigItem<int> LanNotifyPort = new("Notification", "LanPort", 17632, min: 1024, max: 65535);

@@ -260,6 +260,10 @@ public static class WallpaperService
     private static WallpaperHistory? _history;
     public static WallpaperHistory History => _history ??= new WallpaperHistory();
 
+    public static event Action<string, string>? Applied;
+
+    public static void NotifyApplied(string path, string source) => Applied?.Invoke(path, source);
+
     // API 表
     public static (string Url, string Source) GetApiUrl()
     {

@@ -135,6 +135,7 @@ internal static class GlimpseonMain
             var logMaxDays = Config.DebugMode.Value ? 1 : Config.LogMaxDays.Value;
             Log.Configure(Config.DisableLog.Value, AppUtils.ToLogLevel(Config.LogVerbosity.Value), logMaxCount, logMaxDays);
             StartupMetrics.Mark("logs");
+            SystemToastService.Initialize();
             // 写日志路径指针 供崩溃接管进程定位本会话日志
             CrashHandler.WriteLogPointer();
 
@@ -923,6 +924,8 @@ internal static class GlimpseonMain
         Config.PoetryApiUrl.ValueChanged += _ => AppUtils.CacheRefresher.Invalidate("poetry");
         Config.WallpaperApi.ValueChanged += _ => AppUtils.CacheRefresher.Invalidate("wallpaper");
         Config.AutoGetInterval.ValueChanged += _ => AppUtils.CacheRefresher.Invalidate("wallpaper");
+        WallpaperService.Applied += (path, source) =>
+            Dispatcher.UIThread.Post(() => _ = ApplyWallpaperFromCacheAsync(window, path, source));
     }
 
     private static async Task YieldUiAsync()

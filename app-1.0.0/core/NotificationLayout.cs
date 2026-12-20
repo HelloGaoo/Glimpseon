@@ -58,11 +58,11 @@ public static class NotificationLayout
         return (status, action);
     }
 
-    // 角标宽
-    public static double CornerWidth(double screenWidth, double b)
+    // 角落宽
+    public static double CornerWidth(double screenWidth)
     {
-        var target = Math.Clamp(screenWidth * 0.34, 420, 720);
-        return Math.Max(360, Math.Min(screenWidth - 32, target));
+        var target = Math.Clamp(screenWidth * 0.22, 320, 420);
+        return Math.Max(280, Math.Min(screenWidth - 32, target));
     }
 
     // 横幅高

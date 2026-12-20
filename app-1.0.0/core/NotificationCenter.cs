@@ -483,6 +483,8 @@ public sealed class NotificationCenter
             Type = string.IsNullOrWhiteSpace(request.Type) ? NotifType.Corner : request.Type,
             Content = content,
             Title = string.IsNullOrWhiteSpace(request.Title) ? request.Slots?.Headline ?? "" : request.Title,
+            Image = (request.Image ?? "").Trim(),
+            Buttons = request.Buttons is { Count: > 0 } ? request.Buttons.ToList() : [],
             CreatedAt = request.CreatedAt == default ? DateTime.Now : request.CreatedAt,
         };
     }
@@ -513,6 +515,8 @@ public sealed class NotificationCenter
             Title = string.IsNullOrWhiteSpace(patch.Title) ? current.Title : patch.Title,
             Content = string.IsNullOrWhiteSpace(patch.Content) ? current.Content : patch.Content,
             Slots = slots,
+            Image = string.IsNullOrWhiteSpace(patch.Image) ? current.Image : patch.Image.Trim(),
+            Buttons = patch.Buttons is { Count: > 0 } ? patch.Buttons.ToList() : current.Buttons,
             ExpiresAt = patch.ExpiresAt ?? current.ExpiresAt,
         };
     }
@@ -675,11 +679,33 @@ internal sealed class LegacyNotificationConsumer : INotificationConsumer
 {
     private readonly NotificationManager _manager = new();
     private readonly Dictionary<string, NotifPopupWindow> _windows = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SystemToastHandle> _toasts = new(StringComparer.Ordinal);
 
     public bool CanConsume(NotificationRequest request) => true;
 
     public void Consume(NotificationRequest request, Action onFinished)
     {
+        if (request.Type == NotifType.Corner && SystemToastService.Create(request) is { } toast)
+        {
+            toast.Closed = () =>
+            {
+                lock (_toasts)
+                {
+                    _toasts.Remove(request.Id);
+                }
+                MarkAck(request, toast.Acknowledged);
+                onFinished();
+            };
+            if (toast.Show())
+            {
+                lock (_toasts)
+                {
+                    _toasts[request.Id] = toast;
+                }
+                return;
+            }
+            toast.Closed = null;
+        }
         NotifPopupWindow? window = null;
         window = _manager.Show(request, () =>
         {
@@ -687,18 +713,7 @@ internal sealed class LegacyNotificationConsumer : INotificationConsumer
             {
                 _windows.Remove(request.Id);
             }
-            // 确认状态
-            if (request.RequireAck)
-            {
-                if (window?.Acknowledged == true)
-                {
-                    NotificationCenter.Instance.MarkAcked(request.Id);
-                }
-                else
-                {
-                    NotificationCenter.Instance.MarkUnread(request.Id);
-                }
-            }
+            MarkAck(request, window?.Acknowledged == true);
             onFinished();
         });
         if (window is null)
@@ -714,32 +729,72 @@ internal sealed class LegacyNotificationConsumer : INotificationConsumer
 
     public void Update(NotificationRequest request)
     {
+        SystemToastHandle? toast;
+        lock (_toasts)
+        {
+            _toasts.TryGetValue(request.Id, out toast);
+        }
+        if (toast is not null)
+        {
+            RunOnUi(() => toast.Update(request));
+            return;
+        }
         NotifPopupWindow? window;
         lock (_windows)
         {
             _windows.TryGetValue(request.Id, out window);
         }
-        if (window is null)
+        if (window is not null)
         {
-            return;
-        }
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            window.UpdateRequest(request);
-        }
-        else
-        {
-            Dispatcher.UIThread.Post(() => window.UpdateRequest(request));
+            RunOnUi(() => window.UpdateRequest(request));
         }
     }
 
     public void Dismiss(string id)
     {
+        SystemToastHandle? toast;
+        lock (_toasts)
+        {
+            _toasts.TryGetValue(id, out toast);
+        }
+        if (toast is not null)
+        {
+            RunOnUi(() => toast.Dismiss());
+            return;
+        }
         NotifPopupWindow? window;
         lock (_windows)
         {
             _windows.TryGetValue(id, out window);
         }
         window?.Close();
+    }
+
+    private static void MarkAck(NotificationRequest request, bool acknowledged)
+    {
+        if (!request.RequireAck)
+        {
+            return;
+        }
+        if (acknowledged)
+        {
+            NotificationCenter.Instance.MarkAcked(request.Id);
+        }
+        else
+        {
+            NotificationCenter.Instance.MarkUnread(request.Id);
+        }
+    }
+
+    private static void RunOnUi(Action action)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(action);
+        }
     }
 }

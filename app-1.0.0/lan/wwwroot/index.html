@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2563eb">
+<title>局域网连接</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="wrap">
+<header class="head">
+  <div>
+    <h1>局域网连接</h1>
+    <p class="hint">与局域网内的其他电脑处于同一 Wi-Fi：发送通知、互传文件、同步文本与控制设备。</p>
+  </div>
+  <span class="conn" id="conn">未连接</span>
+</header>
+<div class="pinbar">
+  <label for="pin">访问码</label>
+  <input id="pin" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位访问码">
+</div>
+<nav class="tabs" id="tabs">
+  <button class="tab active" type="button" data-pane="notify">通知</button>
+  <button class="tab" type="button" data-pane="tasks">任务 <span class="badge" id="taskCount" hidden>0</span></button>
+  <button class="tab" type="button" data-pane="files">文件</button>
+  <button class="tab" type="button" data-pane="clip">文本</button>
+  <button class="tab" type="button" data-pane="device">设备</button>
+</nav>
+<main>
+  <section class="pane card" id="paneNotify">
+    <div class="presets" id="presets">
+      <button type="button" data-t="上课" data-c="请回到座位，准备上课。">上课</button>
+      <button type="button" data-t="安静" data-c="请保持安静，认真自习。">安静</button>
+      <button type="button" data-t="找人" data-c="请到办公室一趟。">找人</button>
+      <button type="button" data-t="放学" data-c="整理桌面，按时离校。">放学</button>
+    </div>
+    <div class="grid2">
+      <div><label for="sender">发送人</label><input id="sender" maxlength="20" placeholder="例如：张老师"></div>
+      <div><label for="title">标题</label><input id="title" maxlength="100" placeholder="例如：语文课"></div>
+    </div>
+    <label for="content">内容</label>
+    <textarea id="content" maxlength="2000" placeholder="输入要显示的内容"></textarea>
+    <div class="option-grid">
+      <div class="group">
+        <div class="group-title">通知样式</div>
+        <div class="seg" id="typeSeg">
+          <button type="button" data-v="corner">角落</button>
+          <button type="button" data-v="scroll" class="active">滚动</button>
+          <button type="button" data-v="fullscreen">全屏</button>
+        </div>
+      </div>
+      <div class="group">
+        <div class="group-title">级别</div>
+        <div class="seg sev" id="severitySeg">
+          <button type="button" data-v="info" class="active">提示</button>
+          <button type="button" data-v="warning">提醒</button>
+          <button type="button" data-v="error">重要</button>
+          <button type="button" data-v="critical">紧急</button>
+        </div>
+      </div>
+    </div>
+    <div class="group">
+      <div class="group-title">显示时长</div>
+      <div class="chips" id="durationChips">
+        <button type="button" class="chip" data-v="5">5 秒</button>
+        <button type="button" class="chip active" data-v="10">10 秒</button>
+        <button type="button" class="chip" data-v="30">30 秒</button>
+        <button type="button" class="chip" data-v="60">60 秒</button>
+        <label class="custom-duration">自定义 <input id="duration" type="number" inputmode="numeric" min="1" max="120" step="1" value="10"> 秒</label>
+      </div>
+    </div>
+    <div class="switch-row">
+      <div>
+        <div class="switch-title">语音播报</div>
+        <div class="switch-sub">发送后朗读通知内容</div>
+      </div>
+      <label class="switch"><input type="checkbox" id="speak" checked aria-label="语音播报"><span></span></label>
+    </div>
+    <div class="row" id="voiceRow">
+      <div><label for="voice">朗读音色</label><select id="voice"><!--VOICES--></select></div>
+    </div>
+    <button class="send" id="send" type="button">发送通知</button>
+  </section>
+
+  <section class="pane card pane-hidden" id="paneTasks">
+    <div class="pane-head">
+      <h2>任务列表 <span class="live"><i></i>自动刷新</span></h2>
+      <button class="ghost" id="refresh" type="button">刷新</button>
+    </div>
+    <div class="summary">
+      <div class="sum"><span>正在显示</span><strong id="sumActive">—</strong></div>
+      <div class="sum next"><span>下一个</span><strong id="sumNext">—</strong></div>
+    </div>
+    <div class="tasks" id="tasks"></div>
+    <p class="empty" id="taskEmpty">暂无记录，发送一条试试</p>
+  </section>
+
+  <section class="pane card pane-hidden" id="paneFiles">
+    <div class="pane-head">
+      <h2>文件互传</h2>
+      <button class="ghost" id="filesRefresh" type="button">刷新</button>
+    </div>
+    <div class="drop" id="dropZone">
+      <p>手机 → 电脑</p>
+      <div class="row">
+        <label class="filebtn">选择文件<input id="filePick" type="file" multiple hidden></label>
+        <label class="filebtn">选择文件夹<input id="folderPick" type="file" webkitdirectory multiple hidden></label>
+      </div>
+      <p class="sub">支持分块断点续传 · 单文件上限 <span id="maxFile">2 GB</span> · 保留 <span id="retention">7</span> 天</p>
+    </div>
+    <div class="uList" id="uploadList"></div>
+    <div class="sec-head">
+      <h3>电脑收到的文件</h3>
+      <button class="ghost" id="inboxClear" type="button">清空</button>
+    </div>
+    <div class="meta" id="quotaText"></div>
+    <div class="list" id="inboxList"></div>
+    <div class="sec-head"><h3>电脑分享</h3></div>
+    <div class="list" id="shareList"></div>
+  </section>
+
+  <section class="pane card pane-hidden" id="paneClip">
+    <div class="pane-head">
+      <h2>文本快传</h2>
+      <button class="ghost" id="clipRefresh" type="button">刷新</button>
+    </div>
+    <label for="clipText">发送到电脑剪贴板</label>
+    <textarea id="clipText" placeholder="粘贴或输入文本"></textarea>
+    <button class="primary" id="clipSend" type="button">发送到电脑</button>
+    <p class="sub">电脑端：设置 → 通知 → 局域网 中点击「发送剪贴板」，可将电脑文本同步到这里。</p>
+    <div class="sec-head">
+      <h3>最近文本</h3>
+      <button class="ghost" id="clipClear" type="button">清空</button>
+    </div>
+    <div class="list" id="clipList"></div>
+  </section>
+
+  <section class="pane card pane-hidden" id="paneDevice">
+    <div class="pane-head">
+      <h2>设备控制</h2>
+      <button class="ghost" id="deviceRefresh" type="button">刷新</button>
+    </div>
+    <div class="summary">
+      <div class="sum"><span>音量</span><strong id="devVolumeText">—</strong></div>
+      <div class="sum"><span>静音</span><strong id="devMuteText">—</strong></div>
+    </div>
+    <label for="devVolume">音量</label>
+    <input id="devVolume" type="range" min="0" max="100" step="1" value="0">
+    <div class="btnrow">
+      <button class="ghost" id="devMuteBtn" type="button">静音 / 取消静音</button>
+      <button class="ghost" id="devLockBtn" type="button">锁屏</button>
+      <button class="ghost" id="devScreenBtn" type="button">熄屏</button>
+      <button class="ghost" id="devWallBtn" type="button">下一张壁纸</button>
+    </div>
+    <div class="btnrow danger">
+      <button class="ghost" id="devSleepBtn" type="button">睡眠</button>
+      <button class="ghost" id="devRestartBtn" type="button">重启</button>
+      <button class="ghost err" id="devShutdownBtn" type="button">关机</button>
+    </div>
+    <p class="sub" id="devHost"></p>
+  </section>
+</main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>

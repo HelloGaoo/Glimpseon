@@ -35,6 +35,7 @@ public static class Paths
     public static string DataClassPhotos { get; }
     public static string DataNotes { get; }
     public static string DataPlugins { get; }
+    public static string DataLan { get; }
     public static string WallpaperDir => DataWallpaper;
     public static string Version { get; }
     public static string BuildDate { get; }
@@ -56,6 +57,7 @@ public static class Paths
         DataClassPhotos = Path.Combine(DataRoot, "classphotos");
         DataNotes = Path.Combine(DataRoot, "notes");
         DataPlugins = Path.Combine(DataRoot, "plugins");
+        DataLan = Path.Combine(DataRoot, "lan");
 
         (Version, BuildDate) = ReadVersion();
     }
@@ -150,7 +152,7 @@ public static class Paths
         var dirs = new[]
         {
             DataRoot, DataConfig, DataLog, DataCache, DataTemp,
-            DataProfile, DataUser, DataIcon, DataWallpaper, DataClassPhotos, DataNotes, DataPlugins,
+            DataProfile, DataUser, DataIcon, DataWallpaper, DataClassPhotos, DataNotes, DataPlugins, DataLan,
         };
         foreach (var dir in dirs)
         {

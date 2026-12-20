@@ -68,6 +68,8 @@ public sealed record NotificationMetric(string Value, string Unit = "", string L
 
 public sealed record NotificationFact(string Label, string Value);
 
+public sealed record NotificationButton(string Text, string Action = "");
+
 // 通知请求
 public sealed record NotificationRequest
 {
@@ -100,6 +102,8 @@ public sealed record NotificationRequest
     public DateTime? ExpiresAt { get; init; }
     public NotificationSpeakPolicy SpeakPolicy { get; init; } = NotificationSpeakPolicy.None;
     public NotificationSlots? Slots { get; init; }
+    public string Image { get; init; } = "";
+    public List<NotificationButton> Buttons { get; init; } = [];
     // 字号标记
     public bool HasFontSize { get; init; }
     internal long Order { get; init; }
