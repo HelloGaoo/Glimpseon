@@ -47,6 +47,11 @@ public partial class SettingsWindow : GlimpseonWindow
     private readonly Dictionary<string, Control> _pages = new();
     private FAFrame? _navFrame;
     private string _currentTag = "general";
+    private int _buildVersion;
+    private bool _initialNavDone;
+    private bool _closed;
+
+    internal string CurrentPageTag => _currentTag;
 
     private static string Tr(string key) => AppUtils.Tr(key);
 
@@ -57,7 +62,10 @@ public partial class SettingsWindow : GlimpseonWindow
 
     public SettingsWindow()
     {
+        var ctorWatch = System.Diagnostics.Stopwatch.StartNew();
         InitializeComponent();
+        GlimpseonMain.JankLog($"[JANK] SettingsCtor initcomp {ctorWatch.ElapsedMilliseconds}ms");
+        ctorWatch.Restart();
         Title = Tr("settings.title");
         TitleLabel.Text = Tr("settings.title");
         if (Content is Grid root)
@@ -77,26 +85,115 @@ public partial class SettingsWindow : GlimpseonWindow
 
         try
         {
-            var iconPath = Paths.GetResourcePath(Constants.AppIcon);
-            if (File.Exists(iconPath))
+            var iconBitmap = AppIconCache.GetBitmap();
+            if (iconBitmap is not null)
             {
-                WindowIcon.Source = new Bitmap(iconPath);
+                WindowIcon.Source = iconBitmap;
             }
         }
         catch (Exception e)
         {
-
-            Log.Debug($"[设置] 图标缺失留空: {e.Message}");
-            // 图标缺失 留空
+            Log.Debug($"[设置] 图标加载失败: {e.Message}");
         }
         VersionText.Text = Paths.Version;
 
         SetNavLabels();
-        BuildPages();
         _navFrame = new FAFrame { IsNavigationStackEnabled = false, NavigationPageFactory = PassThroughNavigationPageFactory.Instance };
         Nav.Content = _navFrame;
-        _navFrame.Loaded += (_, _) => Nav.SelectedItem = NavGeneral;
+        // 延迟挂载导航
+        if (Content is Grid rootGrid)
+        {
+            rootGrid.Children.Remove(Nav);
+            var navAttached = false;
+            rootGrid.AttachedToVisualTree += (_, _) =>
+            {
+                if (navAttached)
+                {
+                    return;
+                }
+                navAttached = true;
+                DispatcherTimer.RunOnce(() =>
+                {
+                    var swNav = System.Diagnostics.Stopwatch.StartNew();
+                    rootGrid.Children.Add(Nav);
+                    GlimpseonMain.JankLog($"[JANK] SettingsNavAttach {swNav.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+                }, TimeSpan.FromMilliseconds(16), DispatcherPriority.Background);
+            };
+        }
+        GlimpseonMain.JankLog($"[JANK] SettingsCtor rest {ctorWatch.ElapsedMilliseconds}ms");
+        _navFrame.Loaded += (_, _) => Dispatcher.UIThread.Post(SelectInitialPage, DispatcherPriority.Background);
         ActualThemeVariantChanged += OnSettingsThemeChanged;
+        Closed += (_, _) =>
+        {
+            GlimpseonMain.JankLog($"[JANK] SettingsClosed t={GlimpseonMain.JankNow}");
+            _closed = true;
+            _buildVersion++;
+            _pages.Clear();
+        };
+        Closing += (_, _) => GlimpseonMain.JankLog($"[JANK] SettingsClosing t={GlimpseonMain.JankNow}");
+    }
+
+    // 首屏页延迟导航
+    private void SelectInitialPage()
+    {
+        if (_initialNavDone || _navFrame is not { IsLoaded: true })
+        {
+            return;
+        }
+        _initialNavDone = true;
+        if (!ReferenceEquals(Nav.SelectedItem, NavGeneral))
+        {
+            Nav.SelectedItem = NavGeneral;
+            return;
+        }
+        var page = GetPage("general");
+        if (page is null)
+        {
+            return;
+        }
+        _currentTag = "general";
+        _navFrame.NavigateFromObject(page, new FAFrameNavigationOptions());
+    }
+
+    // 分步构页
+    private void RunChunks(string tag, Control page, List<Action> steps)
+    {
+        if (steps.Count == 0)
+        {
+            return;
+        }
+        var version = _buildVersion;
+        var index = 0;
+        void Next()
+        {
+            if (version != _buildVersion
+                || index >= steps.Count
+                || !_pages.TryGetValue(tag, out var current)
+                || !ReferenceEquals(current, page))
+            {
+                return;
+            }
+            var step = steps[index++];
+            var stepIdx = index;
+            try
+            {
+                var swStep = System.Diagnostics.Stopwatch.StartNew();
+                step();
+                if (swStep.ElapsedMilliseconds >= 1)
+                {
+                    GlimpseonMain.JankLog($"[JANK] Chunk {tag}#{stepIdx} {swStep.ElapsedMilliseconds}ms");
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Warning($"[设置] 分步构建失败: {e.Message}");
+            }
+            if (version == _buildVersion && index < steps.Count)
+            {
+                DispatcherTimer.RunOnce(Next, TimeSpan.FromMilliseconds(18), DispatcherPriority.Background);
+            }
+        }
+        DispatcherTimer.RunOnce(Next, TimeSpan.FromMilliseconds(6), DispatcherPriority.Background);
     }
 
     // 主题切换重建预设
@@ -115,8 +212,10 @@ public partial class SettingsWindow : GlimpseonWindow
             {
                 return;
             }
-            var page = Page(Tr("settings.appearance"), BuildAppearancePage());
+            var deferred = new List<Action>();
+            var page = Page(Tr("settings.appearance"), BuildAppearancePage(deferred));
             _pages["appearance"] = page;
+            RunChunks("appearance", page, deferred);
             _navFrame.NavigateFromObject(page, new FAFrameNavigationOptions());
         }, DispatcherPriority.Background);
     }
@@ -141,15 +240,23 @@ public partial class SettingsWindow : GlimpseonWindow
 
     private void OnNavSelectionChanged(object? sender, FANavigationViewSelectionChangedEventArgs e)
     {
-        if (e.SelectedItem is FANavigationViewItem item && item.Tag is string tag && _navFrame is { IsLoaded: true } && _pages.TryGetValue(tag, out var page))
+        if (e.SelectedItem is FANavigationViewItem item && item.Tag is string tag && _navFrame is { IsLoaded: true })
         {
+            _initialNavDone = true;
+            var page = GetPage(tag);
+            if (page is null)
+            {
+                return;
+            }
             _currentTag = tag;
             // FUI 切一次页面有两遍动画 断第二遍的
             if (ReferenceEquals(_navFrame.Content, page))
             {
                 return;
             }
+            var watch = System.Diagnostics.Stopwatch.StartNew();
             _navFrame.NavigateFromObject(page, new FAFrameNavigationOptions());
+            GlimpseonMain.JankLog($"[JANK] SettingsNavigate({tag}) {watch.ElapsedMilliseconds}ms");
         }
     }
 
@@ -243,27 +350,27 @@ public partial class SettingsWindow : GlimpseonWindow
         return new StackPanel { Children = { toggle, content } };
     }
 
-    private static FASettingsExpander Card(FASymbol icon, string header, string? description, Control? footer) =>
+    private static Control Card(FASymbol icon, string header, string? description, Control? footer) =>
         Card(HexOf(icon), header, description, footer);
 
     /// <summary>开关卡片</summary>
-    private static FASettingsExpander CardSwitch(FASymbol icon, string header, string description, ConfigItem<bool> item) =>
+    private static Control CardSwitch(FASymbol icon, string header, string description, ConfigItem<bool> item) =>
         CardSwitch(HexOf(icon), header, description, item);
 
     /// <summary>数值卡片</summary>
-    private static FASettingsExpander CardSpin(FASymbol icon, string header, string description, ConfigItem<int> item, double min, double max) =>
+    private static Control CardSpin(FASymbol icon, string header, string description, ConfigItem<int> item, double min, double max) =>
         CardSpin(HexOf(icon), header, description, item, min, max);
 
     /// <summary>文本行卡片</summary>
-    private static FASettingsExpander CardText(FASymbol icon, string header, string description, ConfigItem<string> item) =>
+    private static Control CardText(FASymbol icon, string header, string description, ConfigItem<string> item) =>
         CardText(HexOf(icon), header, description, item);
 
     /// <summary>下拉卡片</summary>
-    private static FASettingsExpander CardCombo<T>(FASymbol icon, string header, string description, ConfigItem<T> item, (string Text, T Value)[] options) =>
+    private static Control CardCombo<T>(FASymbol icon, string header, string description, ConfigItem<T> item, (string Text, T Value)[] options) =>
         CardCombo(HexOf(icon), header, description, item, options);
 
     /// <summary>文本行卡片 码位直引</summary>
-    private static FASettingsExpander CardText(string hexIcon, string header, string description, ConfigItem<string> item)
+    private static Control CardText(string hexIcon, string header, string description, ConfigItem<string> item)
     {
         var box = new TextBox { Text = item.Value, Width = 260 };
         box.PropertyChanged += (_, e) =>
@@ -284,7 +391,7 @@ public partial class SettingsWindow : GlimpseonWindow
     }
 
     /// <summary>下拉卡片 码位直引</summary>
-    private static FASettingsExpander CardCombo<T>(string hexIcon, string header, string description, ConfigItem<T> item, (string Text, T Value)[] options)
+    private static Control CardCombo<T>(string hexIcon, string header, string description, ConfigItem<T> item, (string Text, T Value)[] options)
     {
         var combo = new ComboBox { MinWidth = 180 };
         combo.ItemsSource = options.Select(o => o.Text).ToList();
@@ -309,7 +416,7 @@ public partial class SettingsWindow : GlimpseonWindow
     }
 
     /// <summary>颜色卡片 码位直引</summary>
-    private static FASettingsExpander CardColor(string hexIcon, string header, string description, ConfigItem<string> item)
+    private static Control CardColor(string hexIcon, string header, string description, ConfigItem<string> item)
     {
         var picker = new ColorPicker
         {
@@ -348,7 +455,7 @@ public partial class SettingsWindow : GlimpseonWindow
     }
 
     /// <summary>按钮卡片</summary>
-    private static FASettingsExpander CardButton(FASymbol icon, string header, string description, string buttonText, Action onClick)
+    private static Control CardButton(FASymbol icon, string header, string description, string buttonText, Action onClick)
     {
         var btn = new Button { Content = buttonText, MinWidth = 110 };
         btn.Click += (_, _) => onClick();
@@ -356,7 +463,7 @@ public partial class SettingsWindow : GlimpseonWindow
     }
 
     /// <summary>颜色卡片</summary>
-    private static FASettingsExpander CardColor(FASymbol icon, string header, string description, ConfigItem<string> item) =>
+    private static Control CardColor(FASymbol icon, string header, string description, ConfigItem<string> item) =>
         CardColor(HexOf(icon), header, description, item);
 
     /// <summary>Color → #RRGGBB/#AARRGGBB</summary>
@@ -365,27 +472,57 @@ public partial class SettingsWindow : GlimpseonWindow
         : $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}";
 
     /// <summary>码位直引卡片</summary>
-    private static FASettingsExpander Card(string hexIcon, string header, string? description, Control? footer)
+    private static Control Card(string hexIcon, string header, string? description, Control? footer)
     {
-        var card = new FASettingsExpander
+        var grid = new Grid
         {
-            IconSource = FAIcons.IconSourceGlyph(hexIcon),
-            Header = header,
-            Margin = new Thickness(0, 0, 0, 6),
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            ColumnSpacing = 16,
         };
+        var icon = FAIcons.IconGlyph(hexIcon, 20);
+        icon.VerticalAlignment = VerticalAlignment.Top;
+        icon.Margin = new Thickness(0, 3, 0, 0);
+        Grid.SetColumn(icon, 0);
+        grid.Children.Add(icon);
+        var text = new StackPanel
+        {
+            Spacing = 2,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        text.Children.Add(new TextBlock
+        {
+            Text = header,
+            FontSize = 14,
+            FontWeight = FontWeight.Medium,
+            TextWrapping = TextWrapping.Wrap,
+        });
         if (!string.IsNullOrEmpty(description))
         {
-            card.Description = description;
+            text.Children.Add(new TextBlock
+            {
+                Text = description,
+                FontSize = 12,
+                Opacity = 0.72,
+                TextWrapping = TextWrapping.Wrap,
+            });
         }
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(text);
         if (footer is not null)
         {
-            card.Footer = footer;
+            footer.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(footer, 2);
+            grid.Children.Add(footer);
         }
-        return card;
+        return new Border
+        {
+            Classes = { "settings-card" },
+            Child = grid,
+        };
     }
 
     /// <summary>开关卡片 码位直引</summary>
-    private FASettingsExpander BuildLanAddressCard()
+    private Control BuildLanAddressCard()
     {
         IReadOnlyList<string> urls = [];
         var text = new TextBlock
@@ -571,7 +708,7 @@ public partial class SettingsWindow : GlimpseonWindow
         }
     }
 
-    private static FASettingsExpander CardSwitch(string hexIcon, string header, string description, ConfigItem<bool> item)
+    private static Control CardSwitch(string hexIcon, string header, string description, ConfigItem<bool> item)
     {
         var toggle = new ToggleSwitch { IsChecked = item.Value, OnContent = null, OffContent = null };
         toggle.IsCheckedChanged += (_, _) => item.Value = toggle.IsChecked == true;
@@ -586,11 +723,11 @@ public partial class SettingsWindow : GlimpseonWindow
     }
 
     /// <summary>小数数值卡片</summary>
-    private static FASettingsExpander CardSpin(FASymbol icon, string header, string description, ConfigItem<double> item, double min, double max, double increment, string format = "0.0") =>
+    private static Control CardSpin(FASymbol icon, string header, string description, ConfigItem<double> item, double min, double max, double increment, string format = "0.0") =>
         CardSpin(HexOf(icon), header, description, item, min, max, increment, format);
 
     /// <summary>小数数值卡片 码位直引</summary>
-    private static FASettingsExpander CardSpin(string hexIcon, string header, string description, ConfigItem<double> item, double min, double max, double increment, string format = "0.0")
+    private static Control CardSpin(string hexIcon, string header, string description, ConfigItem<double> item, double min, double max, double increment, string format = "0.0")
     {
         var num = new NumericUpDown
         {
@@ -613,7 +750,7 @@ public partial class SettingsWindow : GlimpseonWindow
     }
 
     /// <summary>整数数值卡片 码位直引</summary>
-    private static FASettingsExpander CardSpin(string hexIcon, string header, string description, ConfigItem<int> item, double min, double max)
+    private static Control CardSpin(string hexIcon, string header, string description, ConfigItem<int> item, double min, double max)
     {
         var num = new NumericUpDown
         {
@@ -810,53 +947,110 @@ public partial class SettingsWindow : GlimpseonWindow
 
     private void BuildPages()
     {
+        _buildVersion++;
         _pages.Clear();
-        _pages["general"] = Page(Tr("settings.general"), BuildGeneralPage());
-        _pages["notify"] = Page(Tr("navigation.notification"), BuildNotifyPage());
-        _pages["time"] = Page(Tr("settings.time"), BuildTimePage());
-        _pages["appearance"] = Page(Tr("settings.appearance"), BuildAppearancePage());
-        _pages["weather"] = Page(Tr("settings.weather"), BuildWeatherPage());
-        _pages["ai"] = Page(Tr("settings.ai.title"), BuildAiPage());
-        _pages["maintenance"] = Page(Tr("settings.maintenance"), BuildMaintenancePage());
-        _pages["plugins"] = BuildPluginsPage();
+    }
+
+    // 按需构建设置页
+    private Control? GetPage(string tag)
+    {
+        if (_pages.TryGetValue(tag, out var cached))
+        {
+            return cached;
+        }
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var deferred = new List<Action>();
+        Control? page = tag switch
+        {
+            "general" => Page(Tr("settings.general"), BuildGeneralPage(deferred)),
+            "notify" => Page(Tr("navigation.notification"), BuildNotifyPage()),
+            "time" => Page(Tr("settings.time"), BuildTimePage(deferred)),
+            "appearance" => Page(Tr("settings.appearance"), BuildAppearancePage(deferred)),
+            "weather" => Page(Tr("settings.weather"), BuildWeatherPage(deferred)),
+            "ai" => Page(Tr("settings.ai.title"), BuildAiPage()),
+            "maintenance" => Page(Tr("settings.maintenance"), BuildMaintenancePage(deferred)),
+            "plugins" => BuildPluginsPage(deferred),
+            _ => null,
+        };
+        if (page is null)
+        {
+            return null;
+        }
+        _pages[tag] = page;
+        if (deferred.Count > 0)
+        {
+            RunChunks(tag, page, deferred);
+        }
+        GlimpseonMain.JankLog($"[JANK] SettingsPage({tag}) {watch.ElapsedMilliseconds}ms");
+        return page;
     }
 
     /// <summary>直达页面</summary>
     public void ShowPage(string tag)
     {
+        var retries = 0;
         void Apply()
         {
-            if (_navFrame is not null && _pages.TryGetValue(tag, out var page))
+            if (_closed)
             {
-                _currentTag = tag;
-                _navFrame.NavigateFromObject(page, new FAFrameNavigationOptions());
-                // 同步侧栏选中
-                var item = Nav.MenuItems.Concat(Nav.FooterMenuItems)
-                    .OfType<FANavigationViewItem>()
-                    .FirstOrDefault(i => (i.Tag as string) == tag);
-                if (item is not null && !ReferenceEquals(Nav.SelectedItem, item))
+                return;
+            }
+            if (_navFrame is not { IsLoaded: true })
+            {
+                // 等待导航就绪
+                if (retries++ < 120)
                 {
-                    Nav.SelectedItem = item;
+                    DispatcherTimer.RunOnce(Apply, TimeSpan.FromMilliseconds(25), DispatcherPriority.Background);
                 }
+                return;
+            }
+            var page = GetPage(tag);
+            if (page is null)
+            {
+                return;
+            }
+            _initialNavDone = true;
+            _currentTag = tag;
+            _navFrame.NavigateFromObject(page, new FAFrameNavigationOptions());
+            var item = Nav.MenuItems.Concat(Nav.FooterMenuItems)
+                .OfType<FANavigationViewItem>()
+                .FirstOrDefault(i => (i.Tag as string) == tag);
+            if (item is not null && !ReferenceEquals(Nav.SelectedItem, item))
+            {
+                Nav.SelectedItem = item;
             }
         }
-        // 延迟切换
         Dispatcher.UIThread.Post(Apply, DispatcherPriority.Background);
     }
 
     /// <summary>直达插件</summary>
     public void ShowInstalledPlugin(string? pluginId)
     {
+        var retries = 0;
         void Apply()
         {
-            if (_pluginsTabStrip is not null && _pluginsInstalledTab is not null)
+            if (_closed)
             {
-                _pluginsTabStrip.SelectedItem = _pluginsInstalledTab;
+                return;
             }
+            if (_pluginsTabStrip is null || _pluginsInstalledTab is null)
+            {
+                // 未就绪重试
+                if (retries++ < 120)
+                {
+                    DispatcherTimer.RunOnce(Apply, TimeSpan.FromMilliseconds(25), DispatcherPriority.Background);
+                }
+                return;
+            }
+            _pluginsTabStrip.SelectedItem = _pluginsInstalledTab;
             if (!string.IsNullOrEmpty(pluginId) && PluginCatalog.Find(pluginId) is { } info)
             {
                 SelectLocalPlugin(info);
             }
+        }
+        if (!_closed)
+        {
+            GetPage("plugins");
         }
         Dispatcher.UIThread.Post(Apply, DispatcherPriority.Background);
     }
@@ -865,7 +1059,7 @@ public partial class SettingsWindow : GlimpseonWindow
     private void RebuildPages()
     {
         BuildPages();
-        if (_navFrame is not null && _pages.TryGetValue(_currentTag, out var page))
+        if (_navFrame is not null && GetPage(_currentTag) is { } page)
         {
             _navFrame.NavigateFromObject(page, new FAFrameNavigationOptions());
         }
@@ -894,43 +1088,72 @@ public partial class SettingsWindow : GlimpseonWindow
 
     // 通用
 
-    private Control BuildGeneralPage()
+    private Control BuildGeneralPage(List<Action> steps)
     {
         var stack = MakePageStack();
-
-        stack.Children.Add(SectionHeader(AppIcons.Power, Tr("settings.group_startup"), true));
-        stack.Children.Add(CardSwitch(FASymbol.Play, Tr("wizard.auto_start"), Tr("wizard.auto_start_desc"), Config.AutoStart));
-        stack.Children.Add(CardSwitch(FASymbol.View, Tr("wizard.auto_open_idle"), Tr("wizard.auto_open_idle_desc"), Config.AutoOpenOnIdle));
-        stack.Children.Add(CardSpin("E823", Tr("settings.idle_minutes"), Tr("settings.idle_minutes_desc"), Config.IdleMinutes, 1, 60));
-        stack.Children.Add(CardSwitch("E1D9", Tr("wizard.auto_open_maximize"), Tr("wizard.auto_open_maximize_desc"), Config.AutoOpenMaximize));
-        stack.Children.Add(CardCombo(FASymbol.Cancel, Tr("settings.close_action"), Tr("settings.close_action_desc"), Config.CloseAction,
-            new (string, string)[]
+        steps.AddRange(new Action[]
+        {
+            () =>
             {
-                (Tr("settings.minimize_to_tray"), "minimize"),
-                (Tr("settings.close_directly"), "close"),
-            }));
-
-        stack.Children.Add(SectionHeader(AppIcons.Settings, Tr("settings.group_ui")));
-        stack.Children.Add(CardCombo(FASymbol.World, Tr("settings.language"), Tr("settings.language_desc"), Config.Language,
-            new (string, LanguageOption)[]
+                stack.Children.Add(SectionHeader(AppIcons.Power, Tr("settings.group_startup"), true));
+                stack.Children.Add(CardSwitch(FASymbol.Play, Tr("wizard.auto_start"), Tr("wizard.auto_start_desc"), Config.AutoStart));
+            },
+            () =>
             {
-                (Tr("settings.lang_zh_cn"), LanguageOption.ChineseSimplified),
-                (Tr("settings.lang_zh_tw"), LanguageOption.ChineseTraditional),
-                ("English", LanguageOption.English),
-                ("Auto", LanguageOption.Auto),
-            }));
-        stack.Children.Add(CardSwitch(FASymbol.SlideShow, Tr("settings.writing_freeze"), Tr("settings.writing_freeze_desc"), Config.WritingFreeze));
-
-        stack.Children.Add(SectionHeader(AppIcons.Document, Tr("settings.group_content")));
-        stack.Children.Add(CardCombo(FASymbol.Shuffle, Tr("settings.content.rotate"), Tr("settings.content.rotate_desc"), Config.ContentPackRotate,
-            new (string, string)[]
+                stack.Children.Add(CardSwitch(FASymbol.View, Tr("wizard.auto_open_idle"), Tr("wizard.auto_open_idle_desc"), Config.AutoOpenOnIdle));
+            },
+            () =>
             {
-                (Tr("settings.content.rotate_schedule"), "schedule"),
-                (Tr("settings.content.rotate_10"), "10分钟"),
-                (Tr("settings.content.rotate_20"), "20分钟"),
-                (Tr("settings.content.rotate_30"), "30分钟"),
-            }));
-
+                stack.Children.Add(CardSpin("E823", Tr("settings.idle_minutes"), Tr("settings.idle_minutes_desc"), Config.IdleMinutes, 1, 60));
+            },
+            () =>
+            {
+                stack.Children.Add(CardSwitch("E1D9", Tr("wizard.auto_open_maximize"), Tr("wizard.auto_open_maximize_desc"), Config.AutoOpenMaximize));
+            },
+            () =>
+            {
+                stack.Children.Add(CardCombo(FASymbol.Cancel, Tr("settings.close_action"), Tr("settings.close_action_desc"), Config.CloseAction,
+                    new (string, string)[]
+                    {
+                        (Tr("settings.minimize_to_tray"), "minimize"),
+                        (Tr("settings.close_directly"), "close"),
+                    }));
+            },
+            () =>
+            {
+                stack.Children.Add(SectionHeader(AppIcons.Settings, Tr("settings.group_ui")));
+            },
+            () =>
+            {
+                stack.Children.Add(CardCombo(FASymbol.World, Tr("settings.language"), Tr("settings.language_desc"), Config.Language,
+                    new (string, LanguageOption)[]
+                    {
+                        (Tr("settings.lang_zh_cn"), LanguageOption.ChineseSimplified),
+                        (Tr("settings.lang_zh_tw"), LanguageOption.ChineseTraditional),
+                        ("English", LanguageOption.English),
+                        ("Auto", LanguageOption.Auto),
+                    }));
+            },
+            () =>
+            {
+                stack.Children.Add(CardSwitch(FASymbol.SlideShow, Tr("settings.writing_freeze"), Tr("settings.writing_freeze_desc"), Config.WritingFreeze));
+            },
+            () =>
+            {
+                stack.Children.Add(SectionHeader(AppIcons.Document, Tr("settings.group_content")));
+            },
+            () =>
+            {
+                stack.Children.Add(CardCombo(FASymbol.Shuffle, Tr("settings.content.rotate"), Tr("settings.content.rotate_desc"), Config.ContentPackRotate,
+                    new (string, string)[]
+                    {
+                        (Tr("settings.content.rotate_schedule"), "schedule"),
+                        (Tr("settings.content.rotate_10"), "10分钟"),
+                        (Tr("settings.content.rotate_20"), "20分钟"),
+                        (Tr("settings.content.rotate_30"), "30分钟"),
+                    }));
+            },
+        });
         return stack;
     }
 
@@ -1049,7 +1272,7 @@ public partial class SettingsWindow : GlimpseonWindow
 
     // 时间
 
-    private Control BuildTimePage()
+    private Control BuildTimePage(List<Action> steps)
     {
         var stack = MakePageStack();
         stack.Children.Add(SectionHeader(AppIcons.Clock, Tr("settings.group_clock"), true));
@@ -1128,8 +1351,11 @@ public partial class SettingsWindow : GlimpseonWindow
             CardText("E774", Tr("settings.time_server"), Tr("settings.time_server_desc"), Config.TimeServer),
             autoCard));
 
-        stack.Children.Add(SectionHeader(AppIcons.Calendar, Tr("settings.group_course")));
-        stack.Children.Add(BuildStartDateCard());
+        steps.Add(() =>
+        {
+            stack.Children.Add(SectionHeader(AppIcons.Calendar, Tr("settings.group_course")));
+            stack.Children.Add(BuildStartDateCard());
+        });
         return stack;
     }
 
@@ -1151,65 +1377,45 @@ public partial class SettingsWindow : GlimpseonWindow
         new("settings.skin.acrylic", "settings.skin.acrylic_desc", 55, 20, 1, 0, 1, 2),
     };
 
-    private Control BuildAppearancePage()
+    private Control BuildAppearancePage(List<Action> steps)
     {
         var stack = MakePageStack();
-
-        stack.Children.Add(SectionHeader(AppIcons.Moon, Tr("settings.group_theme"), true));
-        stack.Children.Add(CardCombo("E708", Tr("wizard.theme_mode"), Tr("wizard.theme_mode_desc"), Config.ThemeMode,
-            new (string, ThemeMode)[]
-            {
-                (Tr("wizard.theme_light"), ThemeMode.Light),
-                (Tr("wizard.theme_dark"), ThemeMode.Dark),
-                (Tr("wizard.theme_system"), ThemeMode.Auto),
-            }));
-        var themeSourceCard = CardCombo("E790", Tr("settings.theme_color_source"), Tr("settings.theme_color_source_desc"), Config.ThemeColorSource,
-            new (string, string)[]
-            {
-                (Tr("settings.theme_color_custom"), ThemeColorService.SourceCustom),
-                (Tr("settings.theme_color_wallpaper"), ThemeColorService.SourceWallpaper),
-            });
-        var themeColorCard = CardColor("E790", Tr("wizard.primary_color"), Tr("wizard.primary_color_desc"), Config.ThemeColor);
-        var themePaletteCard = BuildThemePaletteCard();
+        Control? themeColorCard = null;
+        Control? themePaletteCard = null;
         void SyncThemeSource()
         {
             var wallpaper = ThemeColorService.IsWallpaperSource;
-            themeColorCard.IsVisible = !wallpaper;
-            themePaletteCard.IsVisible = wallpaper;
+            if (themeColorCard is not null)
+            {
+                themeColorCard.IsVisible = !wallpaper;
+            }
+            if (themePaletteCard is not null)
+            {
+                themePaletteCard.IsVisible = wallpaper;
+            }
         }
         void OnThemeSourceChanged(string _) => Dispatcher.UIThread.Post(SyncThemeSource);
         Config.ThemeColorSource.ValueChanged += OnThemeSourceChanged;
         stack.DetachedFromVisualTree += (_, _) => Config.ThemeColorSource.ValueChanged -= OnThemeSourceChanged;
-        SyncThemeSource();
-        stack.Children.Add(themeSourceCard);
-        stack.Children.Add(themeColorCard);
-        stack.Children.Add(themePaletteCard);
 
-        stack.Children.Add(SectionHeader(AppIcons.Color, Tr("settings.skin.title")));
-        stack.Children.Add(Note(Tr("settings.skin.desc")));
-        stack.Children.Add(BuildSkinPicker());
-
-        stack.Children.Add(SectionHeader(AppIcons.Page, Tr("settings.card_group")));
-        stack.Children.Add(CardSpin(FASymbol.Crop, Tr("settings.grid.component_card_radius"), Tr("settings.grid.component_card_radius_desc"), Config.ComponentCardRadius, 0, 29));
-        stack.Children.Add(CardSpin("E793", Tr("settings.grid.component_card_opacity"), Tr("settings.grid.component_card_opacity_desc"), Config.ComponentCardOpacity, 0, 100));
-
-        // 按材质显隐玻璃项
-        var blurCard = CardSpin(FASymbol.View, Tr("settings.card_blur"), Tr("settings.card_blur_desc"), Config.ComponentCardBlur, 0, 40);
-        var scrimCard = CardCombo("E8EC", Tr("settings.glass_scrim"), Tr("settings.glass_scrim_desc"), Config.GlassScrimMode,
-            new (string, int)[]
-            {
-                (Tr("settings.glass_scrim_auto"), 0),
-                (Tr("settings.glass_scrim_light"), 1),
-                (Tr("settings.glass_scrim_dark"), 2),
-                (Tr("settings.glass_scrim_off"), 3),
-            });
-        var strengthCard = CardSpin("E8D2", Tr("settings.glass_scrim_strength"), Tr("settings.glass_scrim_strength_desc"), Config.GlassScrimStrength, 0, 60);
+        Control? blurCard = null;
+        Control? scrimCard = null;
+        Control? strengthCard = null;
         void SyncGlass()
         {
             var material = Math.Clamp(Config.ComponentCardMaterial.Value, 0, 2);
-            blurCard.IsVisible = material == 0;
-            scrimCard.IsVisible = material > 0;
-            strengthCard.IsVisible = material > 0 && Config.GlassScrimMode.Value != 3;
+            if (blurCard is not null)
+            {
+                blurCard.IsVisible = material == 0;
+            }
+            if (scrimCard is not null)
+            {
+                scrimCard.IsVisible = material > 0;
+            }
+            if (strengthCard is not null)
+            {
+                strengthCard.IsVisible = material > 0 && Config.GlassScrimMode.Value != 3;
+            }
         }
         void OnMaterialChanged(int _) => Dispatcher.UIThread.Post(SyncGlass);
         void OnScrimChanged(int _) => Dispatcher.UIThread.Post(SyncGlass);
@@ -1220,31 +1426,107 @@ public partial class SettingsWindow : GlimpseonWindow
             Config.ComponentCardMaterial.ValueChanged -= OnMaterialChanged;
             Config.GlassScrimMode.ValueChanged -= OnScrimChanged;
         };
-        SyncGlass();
-        stack.Children.Add(blurCard);
-        stack.Children.Add(scrimCard);
-        stack.Children.Add(strengthCard);
 
-        stack.Children.Add(Fold(Tr("settings.fold_detail"),
-            CardCombo("E794", Tr("settings.card_shadow"), Tr("settings.card_shadow_desc"), Config.ComponentCardShadow,
+        steps.Add(() =>
+        {
+            stack.Children.Add(SectionHeader(AppIcons.Moon, Tr("settings.group_theme"), true));
+            stack.Children.Add(CardCombo("E708", Tr("wizard.theme_mode"), Tr("wizard.theme_mode_desc"), Config.ThemeMode,
+                new (string, ThemeMode)[]
+                {
+                    (Tr("wizard.theme_light"), ThemeMode.Light),
+                    (Tr("wizard.theme_dark"), ThemeMode.Dark),
+                    (Tr("wizard.theme_system"), ThemeMode.Auto),
+                }));
+        });
+        steps.Add(() =>
+        {
+            stack.Children.Add(CardCombo("E790", Tr("settings.theme_color_source"), Tr("settings.theme_color_source_desc"), Config.ThemeColorSource,
+                new (string, string)[]
+                {
+                    (Tr("settings.theme_color_custom"), ThemeColorService.SourceCustom),
+                    (Tr("settings.theme_color_wallpaper"), ThemeColorService.SourceWallpaper),
+                }));
+        });
+        steps.Add(() =>
+        {
+            themeColorCard = CardColor("E790", Tr("wizard.primary_color"), Tr("wizard.primary_color_desc"), Config.ThemeColor);
+            SyncThemeSource();
+            stack.Children.Add(themeColorCard);
+        });
+        steps.Add(() =>
+        {
+            themePaletteCard = BuildThemePaletteCard();
+            SyncThemeSource();
+            stack.Children.Add(themePaletteCard);
+        });
+
+        Control? skinPicker = null;
+        steps.Add(() =>
+        {
+            stack.Children.Add(SectionHeader(AppIcons.Color, Tr("settings.skin.title")));
+            stack.Children.Add(Note(Tr("settings.skin.desc")));
+            if (skinPicker is not null)
+            {
+                stack.Children.Add(skinPicker);
+            }
+        });
+        skinPicker = BuildSkinPicker(steps);
+
+        steps.Add(() =>
+        {
+            stack.Children.Add(SectionHeader(AppIcons.Page, Tr("settings.card_group")));
+            stack.Children.Add(CardSpin(FASymbol.Crop, Tr("settings.grid.component_card_radius"), Tr("settings.grid.component_card_radius_desc"), Config.ComponentCardRadius, 0, 29));
+            stack.Children.Add(CardSpin("E793", Tr("settings.grid.component_card_opacity"), Tr("settings.grid.component_card_opacity_desc"), Config.ComponentCardOpacity, 0, 100));
+        });
+        steps.Add(() =>
+        {
+            blurCard = CardSpin(FASymbol.View, Tr("settings.card_blur"), Tr("settings.card_blur_desc"), Config.ComponentCardBlur, 0, 40);
+            scrimCard = CardCombo("E8EC", Tr("settings.glass_scrim"), Tr("settings.glass_scrim_desc"), Config.GlassScrimMode,
                 new (string, int)[]
                 {
-                    (Tr("settings.shadow_soft"), 1),
-                    (Tr("settings.shadow_hard"), 2),
-                    (Tr("settings.off"), 0),
-                }),
-            CardCombo(FASymbol.Crop, Tr("settings.card_border"), Tr("settings.card_border_desc"), Config.ComponentCardBorder,
-                new (string, int)[]
-                {
-                    (Tr("settings.border_thin"), 1),
-                    (Tr("settings.border_strong"), 2),
-                    (Tr("settings.border_glow"), 3),
-                    (Tr("settings.border_twin"), 4),
-                    (Tr("settings.off"), 0),
-                })));
+                    (Tr("settings.glass_scrim_auto"), 0),
+                    (Tr("settings.glass_scrim_light"), 1),
+                    (Tr("settings.glass_scrim_dark"), 2),
+                    (Tr("settings.glass_scrim_off"), 3),
+                });
+            SyncGlass();
+            stack.Children.Add(blurCard);
+            stack.Children.Add(scrimCard);
+        });
+        steps.Add(() =>
+        {
+            strengthCard = CardSpin("E8D2", Tr("settings.glass_scrim_strength"), Tr("settings.glass_scrim_strength_desc"), Config.GlassScrimStrength, 0, 60);
+            SyncGlass();
+            stack.Children.Add(strengthCard);
+        });
+        steps.Add(() =>
+        {
+            stack.Children.Add(Fold(Tr("settings.fold_detail"),
+                CardCombo("E794", Tr("settings.card_shadow"), Tr("settings.card_shadow_desc"), Config.ComponentCardShadow,
+                    new (string, int)[]
+                    {
+                        (Tr("settings.shadow_soft"), 1),
+                        (Tr("settings.shadow_hard"), 2),
+                        (Tr("settings.off"), 0),
+                    }),
+                CardCombo(FASymbol.Crop, Tr("settings.card_border"), Tr("settings.card_border_desc"), Config.ComponentCardBorder,
+                    new (string, int)[]
+                    {
+                        (Tr("settings.border_thin"), 1),
+                        (Tr("settings.border_strong"), 2),
+                        (Tr("settings.border_glow"), 3),
+                        (Tr("settings.border_twin"), 4),
+                        (Tr("settings.off"), 0),
+                    })));
+        });
 
-        stack.Children.Add(SectionHeader(AppIcons.Grid, Tr("settings.grid.title")));
-        stack.Children.Add(BuildGridSection());
+        var gridSection = new StackPanel();
+        steps.Add(() =>
+        {
+            stack.Children.Add(SectionHeader(AppIcons.Grid, Tr("settings.grid.title")));
+            stack.Children.Add(gridSection);
+        });
+        AddGridSectionSteps(gridSection, steps);
         return stack;
     }
 
@@ -1370,68 +1652,79 @@ public partial class SettingsWindow : GlimpseonWindow
     }
 
     // 网格
-    private Control BuildGridSection()
+    private void AddGridSectionSteps(StackPanel panel, List<Action> steps)
     {
-        var panel = new StackPanel();
-        var gridPreview = new GridPreviewControl
+        GridPreviewControl? gridPreview = null;
+        CornerRadiusPreviewControl? radiusPreview = null;
+        steps.Add(() =>
         {
-            ShortSideCells = Config.GridShortSideCells.Value,
-            InsetPercent = Config.GridInsetPercent.Value,
-        };
-        var radiusPreview = new CornerRadiusPreviewControl
-        {
-            CardRadius = Config.ComponentCardRadius.Value,
-            CardOpacity = Config.ComponentCardOpacity.Value,
-        };
-        var gridItem = new StackPanel
-        {
-            Spacing = 4,
-            Children =
+            gridPreview = new GridPreviewControl
             {
-                gridPreview,
-                new TextBlock { Text = Tr("settings.grid.preview"), FontSize = 12, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center },
-            },
-        };
-        var cardItem = new StackPanel
-        {
-            Spacing = 4,
-            Children =
+                ShortSideCells = Config.GridShortSideCells.Value,
+                InsetPercent = Config.GridInsetPercent.Value,
+            };
+            radiusPreview = new CornerRadiusPreviewControl
             {
-                radiusPreview,
-                new TextBlock { Text = Tr("settings.grid.cornerRadius_preview"), FontSize = 12, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center },
-            },
-        };
-        var previewRow = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,Auto,*,Auto,*"), Margin = new Thickness(0, 2, 0, 10) };
-        Grid.SetColumn(gridItem, 1);
-        Grid.SetColumn(cardItem, 3);
-        previewRow.Children.Add(gridItem);
-        previewRow.Children.Add(cardItem);
-        panel.Children.Add(previewRow);
-
-        void OnCells(int v) => Dispatcher.UIThread.Post(() => gridPreview.ShortSideCells = v);
-        void OnInset(int v) => Dispatcher.UIThread.Post(() => gridPreview.InsetPercent = v);
-        void OnRadius(int v) => Dispatcher.UIThread.Post(() => radiusPreview.CardRadius = v);
-        void OnOpacity(int v) => Dispatcher.UIThread.Post(() => radiusPreview.CardOpacity = v);
-        Config.GridShortSideCells.ValueChanged += OnCells;
-        Config.GridInsetPercent.ValueChanged += OnInset;
-        Config.ComponentCardRadius.ValueChanged += OnRadius;
-        Config.ComponentCardOpacity.ValueChanged += OnOpacity;
-        panel.DetachedFromVisualTree += (_, _) =>
+                CardRadius = Config.ComponentCardRadius.Value,
+                CardOpacity = Config.ComponentCardOpacity.Value,
+            };
+            var gridItem = new StackPanel
+            {
+                Spacing = 4,
+                Children =
+                {
+                    gridPreview,
+                    new TextBlock { Text = Tr("settings.grid.preview"), FontSize = 12, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center },
+                },
+            };
+            var cardItem = new StackPanel
+            {
+                Spacing = 4,
+                Children =
+                {
+                    radiusPreview,
+                    new TextBlock { Text = Tr("settings.grid.cornerRadius_preview"), FontSize = 12, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center },
+                },
+            };
+            var previewRow = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,Auto,*,Auto,*"), Margin = new Thickness(0, 2, 0, 10) };
+            Grid.SetColumn(gridItem, 1);
+            Grid.SetColumn(cardItem, 3);
+            previewRow.Children.Add(gridItem);
+            previewRow.Children.Add(cardItem);
+            panel.Children.Add(previewRow);
+        });
+        steps.Add(() =>
         {
-            Config.GridShortSideCells.ValueChanged -= OnCells;
-            Config.GridInsetPercent.ValueChanged -= OnInset;
-            Config.ComponentCardRadius.ValueChanged -= OnRadius;
-            Config.ComponentCardOpacity.ValueChanged -= OnOpacity;
-        };
+            if (gridPreview is null || radiusPreview is null)
+            {
+                return;
+            }
+            var gp = gridPreview;
+            var rp = radiusPreview;
+            void OnCells(int v) => Dispatcher.UIThread.Post(() => gp.ShortSideCells = v);
+            void OnInset(int v) => Dispatcher.UIThread.Post(() => gp.InsetPercent = v);
+            void OnRadius(int v) => Dispatcher.UIThread.Post(() => rp.CardRadius = v);
+            void OnOpacity(int v) => Dispatcher.UIThread.Post(() => rp.CardOpacity = v);
+            Config.GridShortSideCells.ValueChanged += OnCells;
+            Config.GridInsetPercent.ValueChanged += OnInset;
+            Config.ComponentCardRadius.ValueChanged += OnRadius;
+            Config.ComponentCardOpacity.ValueChanged += OnOpacity;
+            panel.DetachedFromVisualTree += (_, _) =>
+            {
+                Config.GridShortSideCells.ValueChanged -= OnCells;
+                Config.GridInsetPercent.ValueChanged -= OnInset;
+                Config.ComponentCardRadius.ValueChanged -= OnRadius;
+                Config.ComponentCardOpacity.ValueChanged -= OnOpacity;
+            };
 
-        panel.Children.Add(Fold(Tr("settings.fold_advanced"),
-            CardSpin(FASymbol.ViewAll, Tr("settings.grid.short_side_cells"), Tr("settings.grid.short_side_cells_desc"), Config.GridShortSideCells, 6, 96),
-            CardSpin(FASymbol.AllApps, Tr("settings.grid.inset_percent"), Tr("settings.grid.inset_percent_desc"), Config.GridInsetPercent, 0, 30)));
-        return panel;
+            panel.Children.Add(Fold(Tr("settings.fold_advanced"),
+                CardSpin(FASymbol.ViewAll, Tr("settings.grid.short_side_cells"), Tr("settings.grid.short_side_cells_desc"), Config.GridShortSideCells, 6, 96),
+                CardSpin(FASymbol.AllApps, Tr("settings.grid.inset_percent"), Tr("settings.grid.inset_percent_desc"), Config.GridInsetPercent, 0, 30)));
+        });
     }
 
     // 三列预设卡
-    private Control BuildSkinPicker()
+    private Control BuildSkinPicker(List<Action> steps)
     {
         const int columns = 3;
         var rows = (Skins.Length + columns - 1) / columns;
@@ -1450,219 +1743,228 @@ public partial class SettingsWindow : GlimpseonWindow
         var lightInk = Color.FromRgb(232, 236, 239);
         var hosts = new Border[Skins.Length];
         var checks = new Border[Skins.Length];
-        for (var i = 0; i < Skins.Length; i++)
+        const int batch = 2;
+        for (var start = 0; start < Skins.Length; start += batch)
         {
-            var skin = Skins[i];
-            // 预览字色跟随卡面
-            var lightCard = skin.Material > 0 ? lightMode : skin.Blur <= 0 && lightMode;
-            var previewFg = lightCard ? darkInk : lightInk;
-
-            // 迷你卡样例
-            var topRow = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("Auto,*,Auto") };
-            topRow.Children.Add(new Border
+            var from = start;
+            steps.Add(() =>
             {
-                Width = 5,
-                Height = 5,
-                CornerRadius = new CornerRadius(2.5),
-                Background = new SolidColorBrush(accent),
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            var caption = new TextBlock
-            {
-                Text = Tr("settings.skin.preview"),
-                FontSize = 9,
-                Foreground = new SolidColorBrush(previewFg, 0.5),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(6, 0, 0, 0),
-            };
-            Grid.SetColumn(caption, 1);
-            topRow.Children.Add(caption);
-
-            var time = new TextBlock
-            {
-                Text = "20:41",
-                FontSize = 28,
-                FontWeight = FontWeight.SemiBold,
-                LetterSpacing = -0.8,
-                Foreground = new SolidColorBrush(previewFg),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 2, 0, 0),
-            };
-            Grid.SetRow(time, 1);
-
-            var foot = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            foot.Children.Add(new Border
-            {
-                Width = 18,
-                Height = 3,
-                CornerRadius = new CornerRadius(1.5),
-                Background = new SolidColorBrush(accent),
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            foot.Children.Add(new TextBlock
-            {
-                Text = Tr("settings.skin.preview_date"),
-                FontSize = 9.5,
-                Foreground = new SolidColorBrush(previewFg, 0.55),
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            Grid.SetRow(foot, 2);
-
-            var content = new Grid
-            {
-                Margin = new Thickness(13, 10, 13, 12),
-                RowDefinitions = Avalonia.Controls.RowDefinitions.Parse("Auto,*,Auto"),
-                Children = { topRow, time, foot },
-            };
-
-            var previewCard = new Border
-            {
-                Height = 104,
-                CornerRadius = new CornerRadius(Math.Clamp(skin.Radius * 0.8, 2, 24)),
-                Background = PreviewSurface(skin, lightMode),
-                // 描边强度
-                BorderThickness = new Thickness(skin.Border switch { 0 => 0, 2 => 1.6, 3 => 1.4, _ => 1 }),
-                BorderBrush = skin.Border switch
+                var end = Math.Min(Skins.Length, from + batch);
+                for (var i = from; i < end; i++)
                 {
-                    3 => new SolidColorBrush(accent, 0.90),
-                    4 => new SolidColorBrush(previewFg, 0.36),
-                    2 => new SolidColorBrush(previewFg, 0.55),
-                    1 => new SolidColorBrush(previewFg, 0.14),
-                    _ => new SolidColorBrush(Colors.Transparent),
-                },
-                BoxShadow = skin.Border switch
-                {
-                // 霓虹 外发光
-                    3 => new BoxShadows(
-                        new BoxShadow { Blur = 16, Spread = 2, Color = Color.FromArgb(90, accent.R, accent.G, accent.B) },
-                        new[] { new BoxShadow { Blur = 5, Color = Color.FromArgb(150, accent.R, accent.G, accent.B) } }),
-                // 双框
-                    4 => new BoxShadows(new BoxShadow
+                    var skin = Skins[i];
+                    // 字色随卡面
+                    var lightCard = skin.Material > 0 ? lightMode : skin.Blur <= 0 && lightMode;
+                    var previewFg = lightCard ? darkInk : lightInk;
+
+                    // 迷你卡样例
+                    var topRow = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("Auto,*,Auto") };
+                    topRow.Children.Add(new Border
                     {
-                        OffsetY = 5,
-                        Blur = 12,
-                        Color = Color.FromArgb(70, 0, 0, 0),
-                    }),
-                    _ => skin.Shadow switch
+                        Width = 5,
+                        Height = 5,
+                        CornerRadius = new CornerRadius(2.5),
+                        Background = new SolidColorBrush(accent),
+                        VerticalAlignment = VerticalAlignment.Center,
+                    });
+                    var caption = new TextBlock
                     {
-                        2 => new BoxShadows(new BoxShadow
+                        Text = Tr("settings.skin.preview"),
+                        FontSize = 9,
+                        Foreground = new SolidColorBrush(previewFg, 0.5),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(6, 0, 0, 0),
+                    };
+                    Grid.SetColumn(caption, 1);
+                    topRow.Children.Add(caption);
+
+                    var time = new TextBlock
+                    {
+                        Text = "20:41",
+                        FontSize = 28,
+                        FontWeight = FontWeight.SemiBold,
+                        LetterSpacing = -0.8,
+                        Foreground = new SolidColorBrush(previewFg),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 2, 0, 0),
+                    };
+                    Grid.SetRow(time, 1);
+
+                    var foot = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 6,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    foot.Children.Add(new Border
+                    {
+                        Width = 18,
+                        Height = 3,
+                        CornerRadius = new CornerRadius(1.5),
+                        Background = new SolidColorBrush(accent),
+                        VerticalAlignment = VerticalAlignment.Center,
+                    });
+                    foot.Children.Add(new TextBlock
+                    {
+                        Text = Tr("settings.skin.preview_date"),
+                        FontSize = 9.5,
+                        Foreground = new SolidColorBrush(previewFg, 0.55),
+                        VerticalAlignment = VerticalAlignment.Center,
+                    });
+                    Grid.SetRow(foot, 2);
+
+                    var content = new Grid
+                    {
+                        Margin = new Thickness(13, 10, 13, 12),
+                        RowDefinitions = Avalonia.Controls.RowDefinitions.Parse("Auto,*,Auto"),
+                        Children = { topRow, time, foot },
+                    };
+
+                    var previewCard = new Border
+                    {
+                        Height = 104,
+                        CornerRadius = new CornerRadius(Math.Clamp(skin.Radius * 0.8, 2, 24)),
+                        Background = PreviewSurface(skin, lightMode),
+                        // 描边强度
+                        BorderThickness = new Thickness(skin.Border switch { 0 => 0, 2 => 1.6, 3 => 1.4, _ => 1 }),
+                        BorderBrush = skin.Border switch
                         {
-                            OffsetY = 3,
-                            Blur = 2,
-                            Color = Color.FromArgb(150, 0, 0, 0),
-                        }),
-                        1 => new BoxShadows(new BoxShadow
+                            3 => new SolidColorBrush(accent, 0.90),
+                            4 => new SolidColorBrush(previewFg, 0.36),
+                            2 => new SolidColorBrush(previewFg, 0.55),
+                            1 => new SolidColorBrush(previewFg, 0.14),
+                            _ => new SolidColorBrush(Colors.Transparent),
+                        },
+                        BoxShadow = skin.Border switch
                         {
-                            OffsetY = 9,
-                            Blur = 22,
-                            Color = Color.FromArgb(80, 0, 0, 0),
-                        }),
-                        _ => default,
-                    },
-                },
-                Child = content,
-            };
+                            // 霓虹 外发光
+                            3 => new BoxShadows(
+                                new BoxShadow { Blur = 16, Spread = 2, Color = Color.FromArgb(90, accent.R, accent.G, accent.B) },
+                                new[] { new BoxShadow { Blur = 5, Color = Color.FromArgb(150, accent.R, accent.G, accent.B) } }),
+                            // 双框
+                            4 => new BoxShadows(new BoxShadow
+                            {
+                                OffsetY = 5,
+                                Blur = 12,
+                                Color = Color.FromArgb(70, 0, 0, 0),
+                            }),
+                            _ => skin.Shadow switch
+                            {
+                                2 => new BoxShadows(new BoxShadow
+                                {
+                                    OffsetY = 3,
+                                    Blur = 2,
+                                    Color = Color.FromArgb(150, 0, 0, 0),
+                                }),
+                                1 => new BoxShadows(new BoxShadow
+                                {
+                                    OffsetY = 9,
+                                    Blur = 22,
+                                    Color = Color.FromArgb(80, 0, 0, 0),
+                                }),
+                                _ => default,
+                            },
+                        },
+                        Child = content,
+                    };
 
-            var check = new Border
-            {
-                Width = 18,
-                Height = 18,
-                CornerRadius = new CornerRadius(9),
-                Background = new SolidColorBrush(accent),
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, -6, -6, 0),
-                IsVisible = false,
-                Child = new TextBlock
-                {
-                    Text = AppIcons.Check,
-                    FontFamily = FAIcons.SymbolsFont,
-                    FontSize = 10,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                },
-            };
-            var previewHost = new Grid { Children = { previewCard, check } };
-            if (skin.Opacity <= 0)
-            {
-                // 透明示意框
-                var outlineRadius = Math.Clamp(skin.Radius * 0.8, 4, 16);
-                previewHost.Children.Add(new Rectangle
-                {
-                    Stroke = new SolidColorBrush(previewFg, 0.32),
-                    StrokeThickness = 1,
-                    StrokeDashArray = new Avalonia.Collections.AvaloniaList<double> { 3, 3 },
-                    RadiusX = outlineRadius,
-                    RadiusY = outlineRadius,
-                    IsHitTestVisible = false,
-                });
-            }
-            else if (skin.Border == 4)
-            {
-                // 双框外线
-                var outerRadius = Math.Clamp(skin.Radius * 0.8 + 3, 2, 26);
-                previewHost.Children.Add(new Rectangle
-                {
-                    Margin = new Thickness(-3),
-                    Stroke = new SolidColorBrush(Colors.Black, 0.22),
-                    StrokeThickness = 3,
-                    RadiusX = outerRadius,
-                    RadiusY = outerRadius,
-                    IsHitTestVisible = false,
-                });
-            }
-
-            var host = new Border
-            {
-                Padding = new Thickness(8),
-                CornerRadius = new CornerRadius(12),
-                BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(previewFg, 0.12),
-                Background = Brushes.Transparent,
-                Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
-                Child = new StackPanel
-                {
-                    Spacing = 5,
-                    Children =
+                    var check = new Border
                     {
-                        previewHost,
-                        new TextBlock { Text = Tr(skin.NameKey), FontSize = 12.5, FontWeight = FontWeight.SemiBold },
-                        new TextBlock { Text = Tr(skin.DescKey), FontSize = 10.5, Opacity = 0.55, TextWrapping = TextWrapping.Wrap },
-                    },
-                },
-            };
-            hosts[i] = host;
-            checks[i] = check;
-            host.PointerEntered += (_, _) => host.Background = new SolidColorBrush(Colors.White, 0.05);
-            host.PointerExited += (_, _) => host.Background = Brushes.Transparent;
-            host.PointerReleased += (_, _) =>
-            {
-                // 清除单卡覆盖
-                if (Owner is MainWindow main)
-                {
-                    main.HomeView.ComponentManager.ClearAppearanceOverrides();
+                        Width = 18,
+                        Height = 18,
+                        CornerRadius = new CornerRadius(9),
+                        Background = new SolidColorBrush(accent),
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        VerticalAlignment = VerticalAlignment.Top,
+                        Margin = new Thickness(0, -6, -6, 0),
+                        IsVisible = false,
+                        Child = new TextBlock
+                        {
+                            Text = AppIcons.Check,
+                            FontFamily = FAIcons.SymbolsFont,
+                            FontSize = 10,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                        },
+                    };
+                    var previewHost = new Grid { Children = { previewCard, check } };
+                    if (skin.Opacity <= 0)
+                    {
+                        // 透明示意框
+                        var outlineRadius = Math.Clamp(skin.Radius * 0.8, 4, 16);
+                        previewHost.Children.Add(new Rectangle
+                        {
+                            Stroke = new SolidColorBrush(previewFg, 0.32),
+                            StrokeThickness = 1,
+                            StrokeDashArray = new Avalonia.Collections.AvaloniaList<double> { 3, 3 },
+                            RadiusX = outlineRadius,
+                            RadiusY = outlineRadius,
+                            IsHitTestVisible = false,
+                        });
+                    }
+                    else if (skin.Border == 4)
+                    {
+                        // 双框外线
+                        var outerRadius = Math.Clamp(skin.Radius * 0.8 + 3, 2, 26);
+                        previewHost.Children.Add(new Rectangle
+                        {
+                            Margin = new Thickness(-3),
+                            Stroke = new SolidColorBrush(Colors.Black, 0.22),
+                            StrokeThickness = 3,
+                            RadiusX = outerRadius,
+                            RadiusY = outerRadius,
+                            IsHitTestVisible = false,
+                        });
+                    }
+
+                    var host = new Border
+                    {
+                        Padding = new Thickness(8),
+                        CornerRadius = new CornerRadius(12),
+                        BorderThickness = new Thickness(1),
+                        BorderBrush = new SolidColorBrush(previewFg, 0.12),
+                        Background = Brushes.Transparent,
+                        Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
+                        Child = new StackPanel
+                        {
+                            Spacing = 5,
+                            Children =
+                            {
+                                previewHost,
+                                new TextBlock { Text = Tr(skin.NameKey), FontSize = 12.5, FontWeight = FontWeight.SemiBold },
+                                new TextBlock { Text = Tr(skin.DescKey), FontSize = 10.5, Opacity = 0.55, TextWrapping = TextWrapping.Wrap },
+                            },
+                        },
+                    };
+                    hosts[i] = host;
+                    checks[i] = check;
+                    host.PointerEntered += (_, _) => host.Background = new SolidColorBrush(Colors.White, 0.05);
+                    host.PointerExited += (_, _) => host.Background = Brushes.Transparent;
+                    host.PointerReleased += (_, _) =>
+                    {
+                        // 清除单卡覆盖
+                        if (Owner is MainWindow main)
+                        {
+                            main.HomeView.ComponentManager.ClearAppearanceOverrides();
+                        }
+                        Config.ComponentCardMaterial.Value = skin.Material;
+                        Config.ComponentCardOpacity.Value = skin.Opacity;
+                        Config.ComponentCardRadius.Value = skin.Radius;
+                        Config.ComponentCardShadow.Value = skin.Shadow;
+                        Config.ComponentCardBlur.Value = skin.Blur;
+                        Config.ComponentCardBorder.Value = skin.Border;
+                        // 复位可读性
+                        Config.GlassScrimMode.Value = 0;
+                        Config.GlassScrimStrength.Value = 24;
+                        RefreshSkinMarks(hosts, checks);
+                    };
+                    Grid.SetColumn(host, i % columns);
+                    Grid.SetRow(host, i / columns);
+                    grid.Children.Add(host);
                 }
-                Config.ComponentCardMaterial.Value = skin.Material;
-                Config.ComponentCardOpacity.Value = skin.Opacity;
-                Config.ComponentCardRadius.Value = skin.Radius;
-                Config.ComponentCardShadow.Value = skin.Shadow;
-                Config.ComponentCardBlur.Value = skin.Blur;
-                Config.ComponentCardBorder.Value = skin.Border;
-                // 复位可读性
-                Config.GlassScrimMode.Value = 0;
-                Config.GlassScrimStrength.Value = 24;
-                RefreshSkinMarks(hosts, checks);
-            };
-            Grid.SetColumn(host, i % columns);
-            Grid.SetRow(host, i / columns);
-            grid.Children.Add(host);
+            });
         }
-        RefreshSkinMarks(hosts, checks);
+        steps.Add(() => RefreshSkinMarks(hosts, checks));
         return grid;
     }
 
@@ -1733,7 +2035,7 @@ public partial class SettingsWindow : GlimpseonWindow
 
     // 天气
 
-    private Control BuildWeatherPage()
+    private Control BuildWeatherPage(List<Action> steps)
     {
         var stack = MakePageStack();
 
@@ -1800,83 +2102,16 @@ public partial class SettingsWindow : GlimpseonWindow
         stack.Children.Add(metricRow);
         stack.Children.Add(Divider(20, 4));
 
-        // 数据来源
-        var cityCard = new FASettingsExpander
-        {
-            IconSource = FAIcons.IconSource(FASymbol.MapPin),
-            Header = Tr("settings.weather_city"),
-            Description = Tr("settings.weather_city_desc"),
-            Margin = new Thickness(0, 0, 0, 6),
-        };
-        var pickCityBtn = new Button { Content = Tr("settings.weather_select_city"), MinWidth = 110 };
-        cityCard.Footer = pickCityBtn;
-
-        // 经纬度卡片(
-        var latBox = new TextBox { Text = Config.Latitude.Value.ToString(CultureInfo.InvariantCulture), Width = 110, PlaceholderText = Tr("settings.weather_latitude") };
-        var lonBox = new TextBox { Text = Config.Longitude.Value.ToString(CultureInfo.InvariantCulture), Width = 110, PlaceholderText = Tr("settings.weather_longitude") };
-        foreach (var (box, item) in new (TextBox, ConfigItem<double>)[] { (latBox, Config.Latitude), (lonBox, Config.Longitude) })
-        {
-            box.PropertyChanged += (_, e) =>
-            {
-                if (e.Property == TextBox.TextProperty && double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
-                {
-                    item.Value = v;
-                }
-            };
-            var captured = box;
-            item.ValueChanged += v => Dispatcher.UIThread.Post(() =>
-            {
-                var text = v.ToString(CultureInfo.InvariantCulture);
-                if (captured.Text != text)
-                {
-                    captured.Text = text;
-                }
-            });
-        }
-        var latLonCard = Card(FASymbol.Globe, Tr("settings.weather_latlon"), Tr("settings.weather_latlon_desc"), new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Children = { latBox, lonBox },
-        });
-
-        var sourceCard = CardCombo(FASymbol.Map, Tr("settings.weather_source"), Tr("settings.weather_source_desc"), Config.WeatherSource,
-            new (string, string)[]
-            {
-                (Tr("settings.weather_source_city"), "city"),
-                (Tr("settings.weather_source_coords"), "coords"),
-            });
-
-        stack.Children.Add(sourceCard);
-        stack.Children.Add(cityCard);
-        stack.Children.Add(latLonCard);
-
-        // 刷新与单位
-        stack.Children.Add(CardCombo(FASymbol.RotateClockwise, Tr("settings.weather_refresh_interval"), Tr("settings.weather_refresh_interval_desc"), Config.WeatherUpdateInterval,
-            new (string, string)[]
-            {
-                (Tr("settings.weather_interval_never"), "never"),
-                (Tr("settings.weather_interval_5m"), "5m"),
-                (Tr("settings.weather_interval_15m"), "15m"),
-                (Tr("settings.weather_interval_30m"), "30m"),
-                (Tr("settings.weather_interval_1h"), "1h"),
-                (Tr("settings.weather_interval_3h"), "3h"),
-                (Tr("settings.weather_interval_6h"), "6h"),
-                (Tr("settings.weather_interval_12h"), "12h"),
-                (Tr("settings.weather_interval_24h"), "24h"),
-            }));
-        stack.Children.Add(CardCombo("E706", Tr("settings.weather_unit"), Tr("settings.weather_unit_desc"), Config.WeatherUnit,
-            new (string, string)[]
-            {
-                (Tr("settings.weather_unit_c"), "c"),
-                (Tr("settings.weather_unit_f"), "f"),
-            }));
-        stack.Children.Add(Fold(Tr("settings.fold_advanced"),
-            CardText(FASymbol.Filter, Tr("settings.weather_alert_exclude"), Tr("settings.weather_alert_exclude_desc"), Config.WeatherAlertExcluded)));
+        Control? cityCard = null;
+        Control? latLonCard = null;
 
         // 数据源显隐
         void ApplySourceVisibility()
         {
+            if (cityCard is null || latLonCard is null)
+            {
+                return;
+            }
             var byCity = Config.WeatherSource.Value == "city";
             cityCard.IsVisible = byCity;
             latLonCard.IsVisible = !byCity;
@@ -1995,35 +2230,113 @@ public partial class SettingsWindow : GlimpseonWindow
         }
 
         refreshBtn.Click += (_, _) => Refresh();
-        pickCityBtn.Click += async (_, _) =>
-        {
-            var owner = TopLevel.GetTopLevel(this) as Window;
-            var region = await RegionSelectorDialog.ShowAsync(owner!, Config.City.Value);
-            if (string.IsNullOrEmpty(region))
-            {
-                return;
-            }
-            Config.City.Value = region;
-            Config.WeatherSource.Value = "city";
-            var (lon, lat) = new RegionDatabase().GetCoordinates(region);
-            if (lon is not null && lat is not null)
-            {
-                Config.Longitude.Value = lon.Value;
-                Config.Latitude.Value = lat.Value;
-            }
-            else
-            {
-                Log.Warning($"[设置/天气] 未查询到城市坐标: {region}");
-            }
-            UpdateCityLabel();
-            Refresh();
-        };
-        Config.WeatherSource.ValueChanged += _ => Dispatcher.UIThread.Post(ApplySourceVisibility);
-        Config.City.ValueChanged += _ => Dispatcher.UIThread.Post(UpdateCityLabel);
-        Config.WeatherUnit.ValueChanged += _ => Dispatcher.UIThread.Post(LoadCached);
 
-        ApplySourceVisibility();
-        LoadCached();
+        steps.Add(() =>
+        {
+            // 数据来源
+            var pickCityBtn = new Button { Content = Tr("settings.weather_select_city"), MinWidth = 110 };
+            pickCityBtn.Click += async (_, _) =>
+            {
+                var owner = TopLevel.GetTopLevel(this) as Window;
+                var region = await RegionSelectorDialog.ShowAsync(owner!, Config.City.Value);
+                if (string.IsNullOrEmpty(region))
+                {
+                    return;
+                }
+                Config.City.Value = region;
+                Config.WeatherSource.Value = "city";
+                var (lon, lat) = new RegionDatabase().GetCoordinates(region);
+                if (lon is not null && lat is not null)
+                {
+                    Config.Longitude.Value = lon.Value;
+                    Config.Latitude.Value = lat.Value;
+                }
+                else
+                {
+                    Log.Warning($"[设置/天气] 未查询到城市坐标: {region}");
+                }
+                UpdateCityLabel();
+                Refresh();
+            };
+            cityCard = Card(FASymbol.MapPin, Tr("settings.weather_city"), Tr("settings.weather_city_desc"), pickCityBtn);
+
+            // 经纬度
+            var latBox = new TextBox { Text = Config.Latitude.Value.ToString(CultureInfo.InvariantCulture), Width = 110, PlaceholderText = Tr("settings.weather_latitude") };
+            var lonBox = new TextBox { Text = Config.Longitude.Value.ToString(CultureInfo.InvariantCulture), Width = 110, PlaceholderText = Tr("settings.weather_longitude") };
+            foreach (var (box, item) in new (TextBox, ConfigItem<double>)[] { (latBox, Config.Latitude), (lonBox, Config.Longitude) })
+            {
+                box.PropertyChanged += (_, e) =>
+                {
+                    if (e.Property == TextBox.TextProperty && double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
+                    {
+                        item.Value = v;
+                    }
+                };
+                var captured = box;
+                item.ValueChanged += v => Dispatcher.UIThread.Post(() =>
+                {
+                    var text = v.ToString(CultureInfo.InvariantCulture);
+                    if (captured.Text != text)
+                    {
+                        captured.Text = text;
+                    }
+                });
+            }
+            latLonCard = Card(FASymbol.Globe, Tr("settings.weather_latlon"), Tr("settings.weather_latlon_desc"), new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children = { latBox, lonBox },
+            });
+
+            var sourceCard = CardCombo(FASymbol.Map, Tr("settings.weather_source"), Tr("settings.weather_source_desc"), Config.WeatherSource,
+                new (string, string)[]
+                {
+                    (Tr("settings.weather_source_city"), "city"),
+                    (Tr("settings.weather_source_coords"), "coords"),
+                });
+
+            stack.Children.Add(sourceCard);
+            stack.Children.Add(cityCard);
+            stack.Children.Add(latLonCard);
+        });
+        steps.Add(() =>
+        {
+            // 刷新与单位
+            stack.Children.Add(CardCombo(FASymbol.RotateClockwise, Tr("settings.weather_refresh_interval"), Tr("settings.weather_refresh_interval_desc"), Config.WeatherUpdateInterval,
+                new (string, string)[]
+                {
+                    (Tr("settings.weather_interval_never"), "never"),
+                    (Tr("settings.weather_interval_5m"), "5m"),
+                    (Tr("settings.weather_interval_15m"), "15m"),
+                    (Tr("settings.weather_interval_30m"), "30m"),
+                    (Tr("settings.weather_interval_1h"), "1h"),
+                    (Tr("settings.weather_interval_3h"), "3h"),
+                    (Tr("settings.weather_interval_6h"), "6h"),
+                    (Tr("settings.weather_interval_12h"), "12h"),
+                    (Tr("settings.weather_interval_24h"), "24h"),
+                }));
+            stack.Children.Add(CardCombo("E706", Tr("settings.weather_unit"), Tr("settings.weather_unit_desc"), Config.WeatherUnit,
+                new (string, string)[]
+                {
+                    (Tr("settings.weather_unit_c"), "c"),
+                    (Tr("settings.weather_unit_f"), "f"),
+                }));
+        });
+        steps.Add(() =>
+        {
+            stack.Children.Add(Fold(Tr("settings.fold_advanced"),
+                CardText(FASymbol.Filter, Tr("settings.weather_alert_exclude"), Tr("settings.weather_alert_exclude_desc"), Config.WeatherAlertExcluded)));
+        });
+        steps.Add(() =>
+        {
+            Config.WeatherSource.ValueChanged += _ => Dispatcher.UIThread.Post(ApplySourceVisibility);
+            Config.City.ValueChanged += _ => Dispatcher.UIThread.Post(UpdateCityLabel);
+            Config.WeatherUnit.ValueChanged += _ => Dispatcher.UIThread.Post(LoadCached);
+
+            ApplySourceVisibility();
+            LoadCached();
+        });
         return stack;
     }
 
@@ -2098,19 +2411,67 @@ public partial class SettingsWindow : GlimpseonWindow
         return $"{v} {u}".Trim();
     }
 
+    private static readonly Dictionary<string, Avalonia.Svg.Skia.SvgSource> WeatherIconCache = new();
+    private static readonly HashSet<string> WeatherIconLoading = new();
+    private static event Action<string, Avalonia.Svg.Skia.SvgSource?>? WeatherIconReady;
+
+    // 天气图标
     private static Control? MakeWeatherIcon(string iconName, double size)
     {
         try
         {
             var path = WeatherMaps.GetWeatherIconPath(iconName);
-            return File.Exists(path)
-                ? new Avalonia.Svg.Skia.Svg(new Uri(path))
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+            var svg = new Avalonia.Svg.Skia.Svg(new Uri(path)) { Width = size, Height = size };
+            if (WeatherIconCache.TryGetValue(path, out var cached))
+            {
+                svg.SvgSource = cached;
+                return svg;
+            }
+            void OnReady(string readyPath, Avalonia.Svg.Skia.SvgSource? source)
+            {
+                if (readyPath != path)
                 {
-                    Width = size,
-                    Height = size,
-                    SvgSource = Avalonia.Svg.Skia.SvgSource.Load(path, null),
+                    return;
                 }
-                : null;
+                WeatherIconReady -= OnReady;
+                if (source is not null)
+                {
+                    svg.SvgSource = source;
+                }
+            }
+            WeatherIconReady += OnReady;
+            if (WeatherIconLoading.Add(path))
+            {
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        var watch = System.Diagnostics.Stopwatch.StartNew();
+                        var source = Avalonia.Svg.Skia.SvgSource.Load(path, null);
+                        GlimpseonMain.JankLog($"[JANK] WeatherIcon load {watch.ElapsedMilliseconds}ms {iconName}");
+                        Dispatcher.UIThread.Post(() =>
+                        {
+                            WeatherIconLoading.Remove(path);
+                            WeatherIconCache[path] = source;
+                            WeatherIconReady?.Invoke(path, source);
+                        });
+                    }
+                    catch (Exception e)
+                    {
+                        Dispatcher.UIThread.Post(() =>
+                        {
+                            WeatherIconLoading.Remove(path);
+                            Log.Debug($"[设置/天气] 图标渲染失败 {iconName}: {e.Message}");
+                            WeatherIconReady?.Invoke(path, null);
+                        });
+                    }
+                });
+            }
+            return svg;
         }
         catch (Exception e)
         {
@@ -2774,45 +3135,52 @@ public partial class SettingsWindow : GlimpseonWindow
 
     // 维护
 
-    private Control BuildMaintenancePage()
+    private Control BuildMaintenancePage(List<Action> steps)
     {
         var stack = MakePageStack();
-        AppendStorageSection(stack);
-        AppendReminderSection(stack);
-        AppendPrivacySection(stack);
-        AppendLogSection(stack);
+        steps.Add(() => AppendStorageSection(stack));
+        steps.Add(() => AppendReminderSection(stack));
+        steps.Add(() => AppendPrivacySection(stack));
+        steps.Add(() => AppendLogSection(stack));
 
-        stack.Children.Add(SectionHeader(AppIcons.Download, Tr("settings.group_update")));
-        var actionHost = new StackPanel();
-        stack.Children.Add(actionHost);
-        actionHost.Children.Add(CardCombo(FASymbol.Globe, Tr("settings.github_source"), Tr("settings.github_source_desc"), Config.DownloadSource,
-            DownloadSources.Sources
-                .Select(kv => (Tr(kv.Value.NameKey), kv.Key))
-                .ToArray()));
-
-        // 配置导入/导出
-        var exportBtn = new Button { Content = Tr("settings.export_button"), MinWidth = 90 };
-        var importBtn = new Button { Content = Tr("settings.import_button"), MinWidth = 90 };
-        exportBtn.Click += (_, _) => _ = ExportConfigAsync(actionHost);
-        importBtn.Click += (_, _) => _ = ImportConfigAsync(actionHost);
-        var ioRow = new StackPanel
+        steps.Add(() =>
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Children = { exportBtn, importBtn },
-        };
-        actionHost.Children.Add(Card(FASymbol.SaveAs, Tr("settings.config_import_export"), Tr("settings.config_import_export_desc"), ioRow));
+            stack.Children.Add(SectionHeader(AppIcons.Download, Tr("settings.group_update")));
+            var actionHost = new StackPanel();
+            stack.Children.Add(actionHost);
+            actionHost.Children.Add(CardCombo(FASymbol.Globe, Tr("settings.github_source"), Tr("settings.github_source_desc"), Config.DownloadSource,
+                DownloadSources.Sources
+                    .Select(kv => (Tr(kv.Value.NameKey), kv.Key))
+                    .ToArray()));
 
-        stack.Children.Add(SectionHeader(AppIcons.Refresh, Tr("settings.group_maint")));
-        var resetHost = new StackPanel();
-        stack.Children.Add(resetHost);
-        resetHost.Children.Add(CardButton(FASymbol.Undo, Tr("settings.reset_default"), Tr("settings.reset_default_desc"), Tr("settings.reset_default_button"),
-            () => _ = ResetDefaultAsync(resetHost)));
-
-        stack.Children.Add(Fold(Tr("settings.group_dev"),
-            CardSwitch(FASymbol.Switch, Tr("settings.allow_multiple_instances"), Tr("settings.allow_multiple_instances_desc"), Config.AllowMultipleInstances),
-            CardSwitch(FASymbol.Video, Tr("settings.gpu_acceleration"), Tr("settings.gpu_acceleration_desc"), Config.EnableGpuAcceleration),
-            CardSwitch(FASymbol.Flag, Tr("settings.debug_mode"), Tr("settings.debug_mode_desc"), Config.DebugMode)));
+            // 配置导入/导出
+            var exportBtn = new Button { Content = Tr("settings.export_button"), MinWidth = 90 };
+            var importBtn = new Button { Content = Tr("settings.import_button"), MinWidth = 90 };
+            exportBtn.Click += (_, _) => _ = ExportConfigAsync(actionHost);
+            importBtn.Click += (_, _) => _ = ImportConfigAsync(actionHost);
+            var ioRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children = { exportBtn, importBtn },
+            };
+            actionHost.Children.Add(Card(FASymbol.SaveAs, Tr("settings.config_import_export"), Tr("settings.config_import_export_desc"), ioRow));
+        });
+        steps.Add(() =>
+        {
+            stack.Children.Add(SectionHeader(AppIcons.Refresh, Tr("settings.group_maint")));
+            var resetHost = new StackPanel();
+            stack.Children.Add(resetHost);
+            resetHost.Children.Add(CardButton(FASymbol.Undo, Tr("settings.reset_default"), Tr("settings.reset_default_desc"), Tr("settings.reset_default_button"),
+                () => _ = ResetDefaultAsync(resetHost)));
+        });
+        steps.Add(() =>
+        {
+            stack.Children.Add(Fold(Tr("settings.group_dev"),
+                CardSwitch(FASymbol.Switch, Tr("settings.allow_multiple_instances"), Tr("settings.allow_multiple_instances_desc"), Config.AllowMultipleInstances),
+                CardSwitch(FASymbol.Video, Tr("settings.gpu_acceleration"), Tr("settings.gpu_acceleration_desc"), Config.EnableGpuAcceleration),
+                CardSwitch(FASymbol.Flag, Tr("settings.debug_mode"), Tr("settings.debug_mode_desc"), Config.DebugMode)));
+        });
         return stack;
     }
 
@@ -2846,35 +3214,306 @@ public partial class SettingsWindow : GlimpseonWindow
 
     private readonly Dictionary<string, PluginListItemUi> _localItems = new();
     private readonly Dictionary<string, PluginListItemUi> _marketItems = new();
+    private bool _pluginsRefreshDirty;
+    private int _pluginsRefreshVersion;
 
-    private Control BuildPluginsPage()
+    private bool PluginsPageVisible => _installedListHost is { } host && TopLevel.GetTopLevel(host) is not null;
+
+    /// <summary>市场刷新</summary>
+    private void MarkPluginsDirty()
+    {
+        _pluginsRefreshDirty = true;
+        if (PluginsPageVisible)
+        {
+            SchedulePluginsRefresh();
+        }
+    }
+
+    /// <summary>合并刷新</summary>
+    private void SchedulePluginsRefresh()
+    {
+        if (!PluginsPageVisible)
+        {
+            _pluginsRefreshDirty = true;
+            return;
+        }
+        _pluginsRefreshDirty = false;
+        var version = ++_pluginsRefreshVersion;
+        Dispatcher.UIThread.Post(() => RunPluginsRefreshAsync(version), DispatcherPriority.Background);
+    }
+
+    private async void RunPluginsRefreshAsync(int version)
+    {
+        try
+        {
+            GlimpseonMain.JankLog($"[JANK] PluginsRefresh start v={version} t={GlimpseonMain.JankNow}");
+            if (version != _pluginsRefreshVersion || !PluginsPageVisible)
+            {
+                GlimpseonMain.JankLog($"[JANK] PluginsRefresh skip-a v={version} t={GlimpseonMain.JankNow}");
+                return;
+            }
+            var swR = System.Diagnostics.Stopwatch.StartNew();
+            RefreshCatalog();
+            GlimpseonMain.JankLog($"[JANK] PluginsRefresh catalog {swR.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+            await Task.Delay(24);
+            if (version != _pluginsRefreshVersion || !PluginsPageVisible)
+            {
+                GlimpseonMain.JankLog($"[JANK] PluginsRefresh skip-b v={version} t={GlimpseonMain.JankNow}");
+                return;
+            }
+            swR.Restart();
+            RenderMarketList();
+            GlimpseonMain.JankLog($"[JANK] PluginsRefresh market {swR.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+            await Task.Delay(24);
+            if (version != _pluginsRefreshVersion || !PluginsPageVisible)
+            {
+                GlimpseonMain.JankLog($"[JANK] PluginsRefresh skip-c v={version} t={GlimpseonMain.JankNow}");
+                return;
+            }
+            swR.Restart();
+            RebuildPluginList();
+            GlimpseonMain.JankLog($"[JANK] PluginsRefresh installed {swR.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[设置/插件] 刷新失败: {e.Message}");
+        }
+    }
+
+    private bool _pluginsBodyReady;
+
+    private Control BuildPluginsPage(List<Action> steps)
     {
         // 铺满内容区
         var page = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
         page.Children.Add(PageTitle(Tr("settings.plugins.title")));
-        // Info() 的落点
+        // 信息宿主
         var infoHost = new StackPanel { Margin = new Thickness(12, 0, 18, 0) };
         Grid.SetRow(infoHost, 1);
         page.Children.Add(infoHost);
+        var bodyHost = new Panel { Margin = new Thickness(12, 0, 18, 20) };
+        Grid.SetRow(bodyHost, 2);
+        page.Children.Add(bodyHost);
 
-        var body = BuildPluginsBody();
-        body.Margin = new Thickness(12, 0, 18, 20);
-        Grid.SetRow(body, 2);
-        page.Children.Add(body);
+        // 列表与详情宿主
+        _installedListHost = new StackPanel { Spacing = 2, IsVisible = false };
+        _marketListHost = new StackPanel { Spacing = 2 };
+        _pluginsDetailHost = new Panel { MinHeight = 360, Margin = new Thickness(4, 0, 0, 0) };
+        _isMarketTab = true;
+        _pluginsBodyReady = false;
+        var lists = new Panel();
+        lists.Children.Add(_installedListHost);
+        lists.Children.Add(_marketListHost);
+        var left = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
+        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
+        root.Children.Add(left);
+        Button? moreBtnRef = null;
 
         _pluginsPageHost = infoHost;
-        // 页面预构建 不可联网 可见后再拉
-        page.AttachedToVisualTree += (_, _) =>
+        // 页面预构建
+        page.AttachedToVisualTree += (_, _) => OnPluginsPageAttached();
+
+        // 搜索框
+        steps.Add(() =>
         {
-            if (_isMarketTab)
+            var searchBox = new TextBox
             {
-                EnsureMarketLoaded();
+                PlaceholderText = Tr("settings.plugins.search"),
+                MinHeight = 34,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 6),
+            };
+            var searchIcon = GlyphIcon('\uE721', 14);
+            searchIcon.Opacity = 0.6;
+            searchIcon.Margin = new Thickness(8, 0, 0, 0);
+            searchIcon.VerticalAlignment = VerticalAlignment.Center;
+            searchBox.InnerLeftContent = searchIcon;
+            searchBox.PropertyChanged += (_, e) =>
+            {
+                if (e.Property.Name == nameof(TextBox.Text))
+                {
+                    if (_isMarketTab)
+                    {
+                        RenderMarketList();
+                    }
+                    else
+                    {
+                        RebuildPluginList();
+                    }
+                }
+            };
+            _pluginsSearchBox = searchBox;
+            left.Children.Add(searchBox);
+        });
+        // 切换栏
+        steps.Add(() =>
+        {
+            var marketTab = new Avalonia.Controls.Primitives.TabStripItem { Content = Tr("settings.plugins.tab_market"), FontSize = 15 };
+            var installedTab = new Avalonia.Controls.Primitives.TabStripItem { Content = Tr("settings.plugins.tab_installed"), FontSize = 15 };
+            var tabStrip = new Avalonia.Controls.Primitives.TabStrip { VerticalAlignment = VerticalAlignment.Center };
+            tabStrip.Items.Add(marketTab);
+            tabStrip.Items.Add(installedTab);
+            tabStrip.SelectedItem = marketTab;
+            _pluginsTabStrip = tabStrip;
+            _pluginsInstalledTab = installedTab;
+            tabStrip.SelectionChanged += (_, _) =>
+            {
+                _isMarketTab = tabStrip.SelectedItem == marketTab;
+                if (_installedListHost is not null)
+                {
+                    _installedListHost.IsVisible = !_isMarketTab;
+                }
+                if (_marketListHost is not null)
+                {
+                    _marketListHost.IsVisible = _isMarketTab;
+                }
+                if (_isMarketTab)
+                {
+                    if (_lastMarketPlugins is { Count: > 0 })
+                    {
+                        RenderMarketList();
+                    }
+                    EnsureMarketLoaded();
+                }
+                else
+                {
+                    RebuildPluginList();
+                }
+            };
+            var refreshBtn = MakeToolButton(new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children =
+                {
+                    FAIcons.IconCenter(FASymbol.Sync, 13),
+                    new TextBlock { Text = Tr("settings.plugins.market_refresh"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+                },
+            }, null);
+            refreshBtn.Click += (_, _) =>
+            {
+                if (_isMarketTab)
+                {
+                    _ = FetchMarketIndexAsync(refreshMeta: true);
+                }
+                else
+                {
+                    RefreshCatalog();
+                    RebuildPluginList();
+                }
+            };
+            var moreBtn = MakeToolButton(GlyphIcon('\uE712', 14), Tr("settings.plugins.more"));
+            moreBtnRef = moreBtn;
+            var toolbar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), Margin = new Thickness(0, 0, 0, 4) };
+            toolbar.Children.Add(tabStrip);
+            Grid.SetColumn(refreshBtn, 1);
+            refreshBtn.VerticalAlignment = VerticalAlignment.Center;
+            toolbar.Children.Add(refreshBtn);
+            Grid.SetColumn(moreBtn, 2);
+            moreBtn.VerticalAlignment = VerticalAlignment.Center;
+            toolbar.Children.Add(moreBtn);
+            Grid.SetRow(toolbar, 1);
+            left.Children.Add(toolbar);
+        });
+        // 菜单与滚动区
+        steps.Add(() =>
+        {
+            if (moreBtnRef is not null)
+            {
+                moreBtnRef.Flyout = BuildPluginsMoreFlyout();
             }
-        };
+            var listScroll = new ScrollViewer
+            {
+                Content = lists,
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+                Padding = new Thickness(0, 0, 6, 0),
+            };
+            Grid.SetRow(listScroll, 2);
+            left.Children.Add(listScroll);
+            var detailScroll = new ScrollViewer
+            {
+                Content = _pluginsDetailHost,
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+                Padding = new Thickness(0, 0, 10, 0),
+            };
+            Grid.SetColumn(detailScroll, 1);
+            root.Children.Add(detailScroll);
+        });
+        // 挂载并触发加载
+        steps.Add(() =>
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            bodyHost.Children.Add(root);
+            GlimpseonMain.JankLog($"[JANK] Plugins attach {sw.ElapsedMilliseconds}ms");
+        });
+        steps.Add(() =>
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            _pluginsBodyReady = true;
+            if (TopLevel.GetTopLevel(left) is not null)
+            {
+                NotifyPluginsPageVisible();
+            }
+            GlimpseonMain.JankLog($"[JANK] Plugins notify {sw.ElapsedMilliseconds}ms");
+        });
+        steps.Add(() =>
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            if (_lastMarketPlugins is null)
+            {
+                _lastMarketPlugins = PluginMarket.TryGetCachedIndex();
+            }
+            GlimpseonMain.JankLog($"[JANK] Plugins cache {sw.ElapsedMilliseconds}ms");
+        });
+        steps.Add(() =>
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            RefreshCatalog();
+            GlimpseonMain.JankLog($"[JANK] Plugins catalog {sw.ElapsedMilliseconds}ms");
+        });
+        steps.Add(() =>
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            RebuildPluginList();
+            GlimpseonMain.JankLog($"[JANK] Plugins installed {sw.ElapsedMilliseconds}ms");
+        });
+        steps.Add(() =>
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            RenderMarketList();
+            GlimpseonMain.JankLog($"[JANK] Plugins market {sw.ElapsedMilliseconds}ms");
+        });
         return page;
     }
 
-    /// <summary>按需拉市场索引</summary>
+    private void OnPluginsPageAttached()
+    {
+        if (!_pluginsBodyReady)
+        {
+            return;
+        }
+        NotifyPluginsPageVisible();
+    }
+
+    private void NotifyPluginsPageVisible()
+    {
+        if (_pluginsRefreshDirty)
+        {
+            Dispatcher.UIThread.Post(SchedulePluginsRefresh, DispatcherPriority.Background);
+        }
+        if (_isMarketTab && _lastMarketPlugins is { Count: > 0 } && !_enrichStarted)
+        {
+            _ = EnrichMarketMetadataAsync(_lastMarketPlugins);
+        }
+        if (_isMarketTab)
+        {
+            EnsureMarketLoaded();
+        }
+    }
+
+    /// <summary>市场索引</summary>
     private void EnsureMarketLoaded()
     {
         if (_marketState is MarketLoadState.Loading or MarketLoadState.Fresh)
@@ -2882,157 +3521,6 @@ public partial class SettingsWindow : GlimpseonWindow
             return;
         }
         _ = FetchMarketIndexAsync();
-    }
-
-    // 左列表右详情
-    private Control BuildPluginsBody()
-    {
-        _installedListHost = new StackPanel { Spacing = 2 };
-        _marketListHost = new StackPanel { Spacing = 2, IsVisible = false };
-        _pluginsDetailHost = new Panel { MinHeight = 360 };
-
-        // 搜索框
-        _pluginsSearchBox = new TextBox
-        {
-            PlaceholderText = Tr("settings.plugins.search"),
-            MinHeight = 34,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 0, 6),
-        };
-        var searchIcon = GlyphIcon('\uE721', 14);
-        searchIcon.Opacity = 0.6;
-        searchIcon.Margin = new Thickness(8, 0, 0, 0);
-        searchIcon.VerticalAlignment = VerticalAlignment.Center;
-        _pluginsSearchBox.InnerLeftContent = searchIcon;
-        _pluginsSearchBox.PropertyChanged += (_, e) =>
-        {
-            if (e.Property.Name == nameof(TextBox.Text))
-            {
-                if (_isMarketTab)
-                {
-                    RenderMarketList();
-                }
-                else
-                {
-                    RebuildPluginList();
-                }
-            }
-        };
-
-        // 市场 / 已安装
-        var marketTab = new Avalonia.Controls.Primitives.TabStripItem { Content = Tr("settings.plugins.tab_market"), FontSize = 15 };
-        var installedTab = new Avalonia.Controls.Primitives.TabStripItem { Content = Tr("settings.plugins.tab_installed"), FontSize = 15 };
-        var tabStrip = new Avalonia.Controls.Primitives.TabStrip { VerticalAlignment = VerticalAlignment.Center };
-        tabStrip.Items.Add(marketTab);
-        tabStrip.Items.Add(installedTab);
-        tabStrip.SelectedItem = marketTab;
-        _isMarketTab = true;
-        _pluginsTabStrip = tabStrip;
-        _pluginsInstalledTab = installedTab;
-        tabStrip.SelectionChanged += (_, _) =>
-        {
-            _isMarketTab = tabStrip.SelectedItem == marketTab;
-            _installedListHost.IsVisible = !_isMarketTab;
-            _marketListHost.IsVisible = _isMarketTab;
-            if (_isMarketTab)
-            {
-                if (_lastMarketPlugins is { Count: > 0 })
-                {
-                    RenderMarketList();
-                }
-                EnsureMarketLoaded();
-            }
-            else
-            {
-                RebuildPluginList();
-            }
-        };
-
-        // 工具行
-        var refreshBtn = MakeToolButton(new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Children =
-            {
-                FAIcons.IconCenter(FASymbol.Sync, 13),
-                new TextBlock { Text = Tr("settings.plugins.market_refresh"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
-            },
-        }, null);
-        refreshBtn.Click += (_, _) =>
-        {
-            if (_isMarketTab)
-            {
-                _ = FetchMarketIndexAsync(refreshMeta: true);
-            }
-            else
-            {
-                RefreshCatalog();
-                RebuildPluginList();
-            }
-        };
-        var moreBtn = MakeToolButton(GlyphIcon('\uE712', 14), Tr("settings.plugins.more"));
-        moreBtn.Flyout = BuildPluginsMoreFlyout();
-        var toolbar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), Margin = new Thickness(0, 0, 0, 4) };
-        toolbar.Children.Add(tabStrip);
-        Grid.SetColumn(refreshBtn, 1);
-        refreshBtn.VerticalAlignment = VerticalAlignment.Center;
-        toolbar.Children.Add(refreshBtn);
-        Grid.SetColumn(moreBtn, 2);
-        moreBtn.VerticalAlignment = VerticalAlignment.Center;
-        toolbar.Children.Add(moreBtn);
-
-        var lists = new Panel();
-        lists.Children.Add(_installedListHost);
-        lists.Children.Add(_marketListHost);
-        _installedListHost.IsVisible = !_isMarketTab;
-        _marketListHost.IsVisible = _isMarketTab;
-
-        // 列表内部滚动
-        var listScroll = new ScrollViewer
-        {
-            Content = lists,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Padding = new Thickness(0, 0, 6, 0),
-        };
-
-        var left = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
-        left.Children.Add(_pluginsSearchBox);
-        Grid.SetRow(toolbar, 1);
-        left.Children.Add(toolbar);
-        Grid.SetRow(listScroll, 2);
-        left.Children.Add(listScroll);
-
-        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
-        root.Children.Add(left);
-        _pluginsDetailHost.Margin = new Thickness(4, 0, 0, 0);
-        var detailScroll = new ScrollViewer
-        {
-            Content = _pluginsDetailHost,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Padding = new Thickness(0, 0, 10, 0),
-        };
-        Grid.SetColumn(detailScroll, 1);
-        root.Children.Add(detailScroll);
-
-        if (_lastMarketPlugins is null)
-        {
-            _lastMarketPlugins = PluginMarket.TryGetCachedIndex();
-        }
-        RefreshCatalog();
-        RebuildPluginList();
-        RenderMarketList();
-        // 可见后再回源
-        root.AttachedToVisualTree += (_, _) =>
-        {
-            if (_isMarketTab && !_enrichStarted && _lastMarketPlugins is { Count: > 0 })
-            {
-                _ = EnrichMarketMetadataAsync(_lastMarketPlugins);
-            }
-        };
-        return root;
     }
 
     // 目录重建
@@ -3136,13 +3624,16 @@ public partial class SettingsWindow : GlimpseonWindow
         }
         _marketState = MarketLoadState.Loading;
         var swIdx = System.Diagnostics.Stopwatch.StartNew();
-        RenderMarketList();
+        if (PluginsPageVisible)
+        {
+            RenderMarketList();
+        }
         List<MarketPlugin>? plugins;
         string? error;
         var stale = false;
         try
         {
-            (plugins, error, stale) = await PluginMarket.FetchIndexAsync(force: true);
+            (plugins, error, stale) = await Task.Run(() => PluginMarket.FetchIndexAsync(force: true));
         }
         catch (Exception e)
         {
@@ -3158,9 +3649,7 @@ public partial class SettingsWindow : GlimpseonWindow
         _marketState = error is not null ? MarketLoadState.Failed
             : stale ? MarketLoadState.Stale
             : MarketLoadState.Fresh;
-        RefreshCatalog();
-        RenderMarketList();
-        RebuildPluginList();
+        MarkPluginsDirty();
         if (_lastMarketPlugins is { Count: > 0 })
         {
             _ = EnrichMarketMetadataAsync(_lastMarketPlugins);
@@ -3180,7 +3669,7 @@ public partial class SettingsWindow : GlimpseonWindow
         Log.Info($"[回源] 开始补全 {list.Count} 个插件的云端信息 (第 {generation} 代)");
         try
         {
-            await Task.WhenAll(list.Select(mp => FetchMetaWithRetryAsync(mp, generation)));
+            await Task.WhenAll(list.Select(mp => Task.Run(() => FetchMetaWithRetryAsync(mp, generation))));
         }
         finally
         {
@@ -3196,9 +3685,7 @@ public partial class SettingsWindow : GlimpseonWindow
         }
         swAll.Stop();
         Log.Info($"[回源] 全部结束 耗时 {swAll.Elapsed.TotalSeconds:F2}s");
-        RefreshCatalog();
-        RenderMarketList();
-        RebuildPluginList();
+        MarkPluginsDirty();
     }
 
     /// <summary>单插件回源 3 次退避</summary>
@@ -3959,8 +4446,11 @@ public partial class SettingsWindow : GlimpseonWindow
     };
 
     // 详情
+    private int _detailRenderVersion;
+
     private void RenderPluginDetail(PluginInfo? info, bool marketTab)
     {
+        var version = ++_detailRenderVersion;
         var host = _pluginsDetailHost;
         if (host is null)
         {
@@ -3973,17 +4463,23 @@ public partial class SettingsWindow : GlimpseonWindow
             host.Children.Add(MakeDetailEmptyState());
             return;
         }
-        host.Children.Add(BuildPluginDetail(info));
-    }
-
-    private Control BuildPluginDetail(PluginInfo info)
-    {
         if (!info.MetadataReady && !PluginMetaStore.IsNotFound(info.Id))
         {
-            return BuildDetailSkeleton();
+            host.Children.Add(BuildDetailSkeleton());
+            return;
         }
         var root = new StackPanel { Spacing = 12 };
+        host.Children.Add(root);
+        DispatcherTimer.RunOnce(() => BuildPluginDetailHeaderChunk(root, info, version), TimeSpan.FromMilliseconds(10), DispatcherPriority.Background);
+    }
 
+    private void BuildPluginDetailHeaderChunk(StackPanel root, PluginInfo info, int version)
+    {
+        if (version != _detailRenderVersion)
+        {
+            return;
+        }
+        var swDetail = System.Diagnostics.Stopwatch.StartNew();
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(4, 8, 4, 0) };
         var chip = MakeIconChip(
             info.MetaPending && string.IsNullOrEmpty(info.IconSource) ? "__skeleton__" : info.IconSource,
@@ -4012,8 +4508,8 @@ public partial class SettingsWindow : GlimpseonWindow
                 meta.Children.Add(new TextBlock { Text = "|", FontSize = 12, Opacity = 0.35, Margin = new Thickness(7, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center });
             }
         }
-        var version = info.IsLocal ? info.LocalVersion : info.MarketVersion;
-        AddMetaText(string.IsNullOrEmpty(version) ? null : version);
+        var ver = info.IsLocal ? info.LocalVersion : info.MarketVersion;
+        AddMetaText(string.IsNullOrEmpty(ver) ? null : ver);
         // 仅 http(s) 才给主页入口
         if (PluginFs.IsHttpUrl(info.Homepage))
         {
@@ -4076,7 +4572,6 @@ public partial class SettingsWindow : GlimpseonWindow
             header.Children.Add(moreBtn);
         }
         root.Children.Add(header);
-
         // 下载进度
         if (_downloadingPluginId == info.Id)
         {
@@ -4093,27 +4588,30 @@ public partial class SettingsWindow : GlimpseonWindow
             dlRow.Children.Add(_detailProgressText);
             root.Children.Add(dlRow);
         }
-
-        root.Children.Add(BuildDetailTabs(info));
-        return root;
+        GlimpseonMain.JankLog($"[JANK] PluginDetail header {swDetail.ElapsedMilliseconds}ms id={info.Id}");
+        var docsHost = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+        DispatcherTimer.RunOnce(() => BuildPluginDetailDocsChunk(root, docsHost, info, version), TimeSpan.FromMilliseconds(12), DispatcherPriority.Background);
     }
 
-    // 详情分栏
-    private Control BuildDetailTabs(PluginInfo info)
+    private void BuildPluginDetailDocsChunk(StackPanel root, StackPanel docsHost, PluginInfo info, int version)
     {
-        // 压缩行高
-        var docs = new TabItem
+        if (version != _detailRenderVersion)
         {
-            Header = Tr("settings.plugins.tab_docs"),
-            Padding = new Thickness(12, 2, 12, 2),
-            MinHeight = 32,
-            FontSize = 13,
-            Content = new StackPanel
-            {
-                Margin = new Thickness(0, 4, 0, 0),
-                Children = { BuildReadmeContent(info) },
-            },
-        };
+            return;
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        docsHost.Children.Add(BuildReadmeContent(info));
+        GlimpseonMain.JankLog($"[JANK] PluginDetail readme {sw.ElapsedMilliseconds}ms");
+        DispatcherTimer.RunOnce(() => BuildPluginDetailTabsChunk(root, docsHost, info, version), TimeSpan.FromMilliseconds(12), DispatcherPriority.Background);
+    }
+
+    private void BuildPluginDetailTabsChunk(StackPanel root, StackPanel docsHost, PluginInfo info, int version)
+    {
+        if (version != _detailRenderVersion)
+        {
+            return;
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         Control configContent = BuildPluginConfigCard(info) is { } card
             ? new StackPanel { Margin = new Thickness(0, 4, 0, 0), Children = { card } }
             : new TextBlock
@@ -4123,6 +4621,16 @@ public partial class SettingsWindow : GlimpseonWindow
                 Opacity = 0.6,
                 Margin = new Thickness(0, 8, 0, 0),
             };
+        GlimpseonMain.JankLog($"[JANK] PluginDetail config {sw.ElapsedMilliseconds}ms");
+        sw.Restart();
+        var docs = new TabItem
+        {
+            Header = Tr("settings.plugins.tab_docs"),
+            Padding = new Thickness(12, 2, 12, 2),
+            MinHeight = 32,
+            FontSize = 13,
+            Content = docsHost,
+        };
         var config = new TabItem
         {
             Header = Tr("settings.plugins.tab_config"),
@@ -4131,17 +4639,18 @@ public partial class SettingsWindow : GlimpseonWindow
             FontSize = 13,
             Content = configContent,
         };
-        return new TabControl
+        root.Children.Add(new TabControl
         {
             Background = Brushes.Transparent,
             Padding = new Thickness(0),
             Margin = new Thickness(-2, -6, -2, 0),
             ItemsSource = new[] { docs, config },
-        };
+        });
+        GlimpseonMain.JankLog($"[JANK] PluginDetail tabs {sw.ElapsedMilliseconds}ms");
     }
 
     // Markdown
-    private static MarkdownScrollViewer CreateMarkdownViewer(string markdown) => MarkdownLook.Create(markdown);
+    private static Control CreateMarkdownViewer(string markdown) => LightMarkdown.Render(markdown);
 
     private Control BuildReadmeContent(PluginInfo info)
     {
@@ -5156,5 +5665,35 @@ public sealed class CornerRadiusPreviewControl : Control
         var alpha = (byte)Math.Clamp(_cardOpacity * 255 / 100, 0, 255);
         var cardColor = dark ? Color.FromArgb(alpha, 255, 255, 255) : Color.FromArgb(alpha, 0, 0, 0);
         ctx.FillRectangle(new SolidColorBrush(cardColor), cardRect, _cardRadius);
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        if (!GlimpseonMain.JankTraceEnabled)
+        {
+            return base.MeasureOverride(availableSize);
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var size = base.MeasureOverride(availableSize);
+        if (sw.ElapsedMilliseconds >= 2)
+        {
+            GlimpseonMain.JankLog($"[JANK] {GetType().Name} Measure {sw.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+        }
+        return size;
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        if (!GlimpseonMain.JankTraceEnabled)
+        {
+            return base.ArrangeOverride(finalSize);
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var size = base.ArrangeOverride(finalSize);
+        if (sw.ElapsedMilliseconds >= 2)
+        {
+            GlimpseonMain.JankLog($"[JANK] {GetType().Name} Arrange {sw.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+        }
+        return size;
     }
 }

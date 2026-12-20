@@ -62,7 +62,22 @@ public abstract class WidgetCardBase : DraggableContainer
         // 换内容重包
         Card.PropertyChanged += OnCardPropertyChanged;
         // 主题切换重算
-        ActualThemeVariantChanged += (_, _) => ApplyCardStyle();
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            if (!ShouldApplyThemeChange())
+            {
+                return;
+            }
+            ApplyCardStyle();
+        };
+    }
+
+    // 忽略主题过渡
+    protected bool ShouldApplyThemeChange()
+    {
+        var variant = ActualThemeVariant;
+        return VisualRoot is not null
+            && (variant == ThemeVariant.Light || variant == ThemeVariant.Dark);
     }
 
     private bool _configHooked;
@@ -103,6 +118,36 @@ public abstract class WidgetCardBase : DraggableContainer
         {
             child.IsHitTestVisible = _interactionEnabled;
         }
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        if (!GlimpseonMain.JankTraceEnabled)
+        {
+            return base.MeasureOverride(availableSize);
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var size = base.MeasureOverride(availableSize);
+        if (sw.ElapsedMilliseconds >= 2)
+        {
+            GlimpseonMain.JankLog($"[JANK] Measure {GetType().Name} {sw.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+        }
+        return size;
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        if (!GlimpseonMain.JankTraceEnabled)
+        {
+            return base.ArrangeOverride(finalSize);
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var size = base.ArrangeOverride(finalSize);
+        if (sw.ElapsedMilliseconds >= 2)
+        {
+            GlimpseonMain.JankLog($"[JANK] Arrange {GetType().Name} {sw.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+        }
+        return size;
     }
 
     protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
@@ -161,7 +206,11 @@ public abstract class WidgetCardBase : DraggableContainer
         CfgRadius = null;
         CfgOpacity = null;
         ReadBgOverride(config);
-        ApplyCardStyle();
+        // 挂载时应用样式
+        if (VisualRoot is not null)
+        {
+            ApplyCardStyle();
+        }
     }
 
     // 读取外观覆盖

@@ -98,7 +98,13 @@ public sealed class SchoolInfoWidget : WidgetCardBase
         ApplyCardStyle();
         ApplyStyle();
         UpdateInfo();
-        ActualThemeVariantChanged += (_, _) => ApplyStyle();
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            if (ShouldApplyThemeChange())
+            {
+                ApplyStyle();
+            }
+        };
     }
 
     private Grid BuildContent()

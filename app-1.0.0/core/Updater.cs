@@ -26,6 +26,8 @@ public static class Updater
     private const string GithubApi = "https://api.github.com/repos/HelloGaoo/Glimpseon/releases/latest";
     private const string GithubReleases = "https://github.com/HelloGaoo/Glimpseon/releases";
 
+    public static string ReleaseApi => GithubApi;
+
     public sealed record UpdateCheckResult
     {
         public bool Success { get; init; }

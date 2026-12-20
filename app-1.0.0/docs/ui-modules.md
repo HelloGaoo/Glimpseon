@@ -1,7 +1,7 @@
 # UI 模块
 
 > [!NOTE]
-> 编写者：HelloGaoo 最后修改：2026/10/05
+> 编写者：HelloGaoo 最后修改：2026/12/17
 
 ## 1 GlimpseonMain.cs — 入口与启动编排
 
@@ -27,11 +27,18 @@
 
 ## 3 MainWindow — 导航壳
 
-- 构造序 > LoadWindowIcon (Constants.AppIcon + VersionText) > InitTranslation (navigation.\* 键) > InitNavigation > InitTray (托盘) > InitIdleDetection > InitTimeSync > InitThemeMonitor (系统主题跟随) > DebugMode 订阅 (NavItemDebug 显隐) > InitSettingsWatch
-- InitNavigation > new 七个页面 > FAFrame (IsNavigationStackEnabled=false + PassThroughNavigationPageFactory) > NavigateFromObject(HomeView)
-- PageFor(tag) > wallpaper/notification/timetable/download/about/debug 其余归 HomeView
+- 构造序 > InitializeComponent (仅解析 XAML) > 启动阶段由 RunStartupAsync 调 InitializeAsync 分步完成
+- InitializeAsync (Splash 可见期间 await 完成 每阶段上报进度):
+  - shell (44→47) > Title / LoadWindowIcon (Constants.AppIcon + VersionText) / InitTranslation (navigation.\* 键)
+  - navigation (47→50) > InitNavigation new HomeView (轻量构造) + FAFrame (IsNavigationStackEnabled=false + PassThroughNavigationPageFactory) > 选中 NavItemHome
+  - home_layout (50→53) > HomeView.InitializeContentAsync 初始化背景/页面/底栏
+  - home_widget (53→81) > ComponentManager.LoadComponentsAsync 逐组件加载并回报已加载/总数
+  - home_visibility (81→83) > ApplyPageVisibility
+  - timers (83→87) > InitIdleDetection / InitTimeSync / InitThemeMonitor (系统主题跟随)
+  - settings (87→89) > DebugMode 订阅 (NavItemDebug 显隐) / InitSettingsWatch
+- PageFor(tag) > 非首页懒加载 wallpaper/automation/download/about/debug 其余归 HomeView
 - OnNavSelectionChanged > Dispatcher.UIThread.Post 剥离输入手势后切页 (同步拆页会卡渲染) NavigationFailed 全栈 Log
-- 公开方法 > SwitchToHome (重置选中) / RunNavTestAsync (--navtest 顺序遍历验证切页) / SwitchToDebug / RestoreFromTray / MinimizeToDesktop / OpenSettingsWindow
+- 公开方法 > SwitchToHome (重置选中) / RunNavTestAsync (--navtest 顺序遍历验证切页) / SwitchToDebug / RestoreFromTray / MinimizeToDesktop / OpenSettingsWindow / InitTrayAfterShow (Show 后投递托盘初始化)
 
 ## 4 HomeView — 主界面
 
@@ -46,20 +53,28 @@ Root (Panel)
   BottomBar         底部操作条
 ```
 
-构造序:
+构造序 (轻量):
 
 ```
 PageManager(Paths.DataConfig)
 ComponentRegistry.RegisterBatch(BuiltinComponentDefinitions.All)
 ComponentManager(this)
 GridSettings { ShortSideCells=Config.GridShortSideCells GapRatio=0.12 InsetPercent=Config.GridInsetPercent }
-GridOverlay + InitPages + InitBottomBar + LoadComponents + ApplyPageVisibility
-订阅 > BackgroundBlurRadius/WallpaperBrightness > ApplyBackgroundEffects
+GridOverlay + 订阅 > BackgroundBlurRadius/WallpaperBrightness > ApplyBackgroundEffects
+      ComponentCardBlur/GlassScrimMode/GlassScrimStrength > QueueGlassRebuild
       GridShortSideCells/GridInsetPercent > UpdateGridMetrics
 DragDrop 允许 + Pointer 事件 Tunnel 挂接 (Pressed/Moved/Released/Wheel)
 ```
 
-- SetWallpaper(path) > Bitmap 加载 (旧图 Dispose) > ApplyBackgroundEffects > Blur>0 时 BlurEffect / DimOverlay.Opacity = clamp(-Brightness/100 0 1)
+InitializeContentAsync (启动阶段由 MainWindow.InitializeAsync await 调用 每步上报进度):
+
+```
+home_layout 开始 > InitBackground + InitPages + InitBottomBar > home_layout 完成
+ComponentManager.LoadComponentsAsync 逐组件创建 (每组件上报 loaded/total 并让出 UI 线程)
+home_visibility 开始 > ApplyPageVisibility > home_visibility 完成
+```
+
+- SetWallpaperAsync / SetWallpaperPreloaded > 后台解码 Bitmap (旧图 Dispose) > ApplyBackgroundEffects > Blur>0 时 BlurEffect / DimOverlay.Opacity = clamp(-Brightness/100 0 1)
 - 页面模型 > info 页 = Canvas (DraggableContainer 宿主 SizeChanged 重放 ApplyPercent) / nav 页 = NavigationPage
 - LayoutPages > 页宽高=容器尺寸 Canvas.SetLeft(page i*w) \_pagesStack 平移 -currentPage*w > GoToPage 动画切页
 - ApplyPageVisibility > 只显示当前页组件 且 enabled
@@ -125,7 +140,11 @@ DragDrop 允许 + Pointer 事件 Tunnel 挂接 (Pressed/Moved/Released/Wheel)
 
 ## 12 SplashWindow — 启动闪屏
 
-- 构造 (版本号 图标路径) CenterOnScreen > UpdateStatus (locale splash.\*) SetProgress (DispatcherTimer 平滑推进 0-100) > 主流程驱动 关闭时机见 launch-flow.md
+- 构造 (版本号 图标路径) CenterOnScreen > 初始状态 splash.initializing (版本号/图标/TID 文本)
+- UpdateStatus (locale splash.\*) > SetProgress (0-100 目标值)
+- 进度动画 > DispatcherTimer (Render 优先级 8ms) 按 Stopwatch 真实经过时间限速逼近目标 (最高 150%/s 防跳变 单步上限 40ms) 不额外 sleep / Task.Delay
+- WaitForProgressAsync(value) > 进度动画自然推进到 value 后返回 主流程等 100 到达并让出一帧后才 Close
+- 进度来源 (详见 launch-flow.md 阶段 2): 字体/清理/配置/取色/插件/预览导出(逐张)/MainWindow 分阶段/主界面逐组件 加载/预加载
 
 ## 13 AboutView — 关于与更新
 

@@ -23,6 +23,9 @@ namespace Glimpseon.Core;
 
 public static class PreviewSamples
 {
+    // 示例版本
+    public const int Revision = 1;
+
     private static readonly AsyncLocal<int> Depth = new();
 
     public static bool Active => Depth.Value > 0;

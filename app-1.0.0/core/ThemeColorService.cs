@@ -24,6 +24,8 @@ using SkiaSharp;
 
 namespace Glimpseon.Core;
 
+public sealed record ThemeColorExtraction(DateTime At, long DurationMs, string WallpaperKey, int ColorCount, string? Error);
+
 public static class ThemeColorService
 {
     public const string SourceCustom = "custom";
@@ -39,6 +41,8 @@ public static class ThemeColorService
     private static bool _initialized;
     private static bool _suppressApply;
     private static int _requestVersion;
+
+    public static ThemeColorExtraction? LastExtraction { get; private set; }
 
     public static bool IsWallpaperSource =>
         string.Equals(Config.ThemeColorSource.Value, SourceWallpaper, StringComparison.OrdinalIgnoreCase);
@@ -129,12 +133,15 @@ public static class ThemeColorService
         }
         catch (Exception e)
         {
+            watch.Stop();
+            LastExtraction = new ThemeColorExtraction(DateTime.Now, watch.ElapsedMilliseconds, key, 0, e.Message);
             Log.Warning($"[主题色] 提取失败: {e.Message}");
             return;
         }
         watch.Stop();
         if (palette.Count == 0)
         {
+            LastExtraction = new ThemeColorExtraction(DateTime.Now, watch.ElapsedMilliseconds, key, 0, "未提取到可用颜色");
             Log.Warning("[主题色] 未提取到可用颜色");
             return;
         }
@@ -169,6 +176,7 @@ public static class ThemeColorService
                 _suppressApply = false;
             }
             ApplyPaletteSelection(palette);
+            LastExtraction = new ThemeColorExtraction(DateTime.Now, watch.ElapsedMilliseconds, key, palette.Count, null);
             Log.Info($"[主题色] 壁纸提取 {palette.Count} 色: {string.Join(",", palette.Select(ToHex))} 选中 {ToHex(palette[0])} 用时 {watch.ElapsedMilliseconds}ms");
         });
     }

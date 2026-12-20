@@ -150,7 +150,7 @@ public static class CrashHandler
             {
                 // 指针清理失败忽略
             }
-            Log.Configure(false, LogLevel.Info, Config.LogMaxCount.Value, Config.LogMaxDays.Value, logPath);
+            Log.Configure(false, LogLevel.Debug, Config.LogMaxCount.Value, Config.LogMaxDays.Value, logPath);
             Log.Info($"[接管] 启动 等待主进程 pid={pidArg} 主日志={logPath ?? "无"}");
             var exitCode = -1;
             try

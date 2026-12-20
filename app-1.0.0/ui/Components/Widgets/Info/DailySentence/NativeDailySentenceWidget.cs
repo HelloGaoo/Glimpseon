@@ -55,19 +55,28 @@ namespace Glimpseon.UI;
 /// </summary>
 public sealed class NativeDailySentenceWidget : WidgetCardBase
 {
+    private static readonly Color En2Dark = NativeTheme.Parse("#9dbdae");
+    private static readonly Color En2Light = NativeTheme.Parse("#4f7a6b");
+    private static readonly Color DateDark = NativeTheme.Rgba(255, 255, 255, 0.70);
+    private static readonly Color DateLight = NativeTheme.Rgba(0, 0, 0, 0.70);
+    private static readonly SolidColorBrush EnDarkBrush = new(Colors.White);
+    private static readonly SolidColorBrush EnLightBrush = new(Colors.Black);
+    private static readonly SolidColorBrush DateDarkBrush = new(DateDark);
+    private static readonly SolidColorBrush DateLightBrush = new(DateLight);
+
     private static Color T(string key, bool dark) => dark ? key switch
     {
         "en1" => Colors.White,
-        "en2" => NativeTheme.Parse("#9dbdae"),
+        "en2" => En2Dark,
         "zh" => Colors.White,
-        "date_c" => NativeTheme.Rgba(255, 255, 255, 0.70),
+        "date_c" => DateDark,
         _ => Colors.White,
     } : key switch
     {
         "en1" => Colors.Black,
-        "en2" => NativeTheme.Parse("#4f7a6b"),
+        "en2" => En2Light,
         "zh" => Colors.Black,
-        "date_c" => NativeTheme.Rgba(0, 0, 0, 0.70),
+        "date_c" => DateLight,
         _ => Colors.Black,
     };
 
@@ -83,19 +92,44 @@ public sealed class NativeDailySentenceWidget : WidgetCardBase
     // 包游标 同游标不重绘
     private string _packCursor = "";
     private DateTime _netAt;
+    private readonly DispatcherTimer _timer;
+    private bool _brushesDirty = true;
+    private bool _brushDark;
+    private Color _brushAccent = Color.FromArgb(0, 0, 0, 0);
+    private LinearGradientBrush? _quoteBrush;
+    private LinearGradientBrush? _enBrush;
+    private LinearGradientBrush? _barBrush;
+    private SolidColorBrush? _zhBrush;
+    private SolidColorBrush? _accentBrush;
+    private SolidColorBrush? _dateBrush;
 
     public NativeDailySentenceWidget(ComponentDefinition definition) : base(definition)
     {
         BuildLayout();
         ActualThemeVariantChanged += (_, _) => Apply(_lastContent, _lastNote, _lastDate);
-        // 60s tick 本地包零网络
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
-        timer.Tick += (_, _) => _ = RefreshAsync();
-        if (!PreviewSamples.Active)
+        // 60s 刷新
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
+        _timer.Tick += (_, _) => _ = RefreshAsync();
+        if (PreviewSamples.Active)
         {
-            timer.Start();
+            _ = RefreshAsync();
+        }
+    }
+
+    protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (!_timer.IsEnabled)
+        {
+            _timer.Start();
         }
         _ = RefreshAsync();
+    }
+
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        _timer.Stop();
+        base.OnDetachedFromVisualTree(e);
     }
 
     private bool IsDarkNow => CardIsDark;
@@ -251,19 +285,16 @@ public sealed class NativeDailySentenceWidget : WidgetCardBase
         Dispatcher.UIThread.Post(() => Apply(content, note, date));
     }
 
-    private void Apply(string content, string note, string date)
+    private void EnsureBrushes(Color accent, bool dark)
     {
-        _lastContent = content;
-        _lastNote = note;
-        _lastDate = date;
-        var dark = IsDarkNow;
-        var accent = NativeTheme.Accent();
-        _en.Text = content;
-        _zh.Text = note;
-        _zh.IsVisible = note.Length > 0;
-        _date.Text = NativeTheme.DotDate(date);
-
-        _quote.Foreground = new LinearGradientBrush
+        if (!_brushesDirty && _brushDark == dark && _brushAccent == accent)
+        {
+            return;
+        }
+        _brushesDirty = false;
+        _brushDark = dark;
+        _brushAccent = accent;
+        _quoteBrush = new LinearGradientBrush
         {
             StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
             EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
@@ -273,15 +304,11 @@ public sealed class NativeDailySentenceWidget : WidgetCardBase
                 new GradientStop(Colors.Transparent, 0.92),
             },
         };
-        _en.Foreground = Gradient(T("en1", dark), T("en2", dark));
-        _zh.Foreground = new SolidColorBrush(T("zh", dark));
-        _date.Foreground = new SolidColorBrush(T("date_c", dark));
-        // 中文左边线跟随 accent
-        if (_zh.Parent is Border b)
-        {
-            b.BorderBrush = new SolidColorBrush(accent);
-        }
-        _bar.Fill = new LinearGradientBrush
+        _enBrush = (LinearGradientBrush)Gradient(T("en1", dark), T("en2", dark));
+        _zhBrush = dark ? EnDarkBrush : EnLightBrush;
+        _dateBrush = dark ? DateDarkBrush : DateLightBrush;
+        _accentBrush = new SolidColorBrush(accent);
+        _barBrush = new LinearGradientBrush
         {
             StartPoint = new RelativePoint(0, 0.5, RelativeUnit.Relative),
             EndPoint = new RelativePoint(1, 0.5, RelativeUnit.Relative),
@@ -291,6 +318,31 @@ public sealed class NativeDailySentenceWidget : WidgetCardBase
                 new GradientStop(Colors.Transparent, 1),
             },
         };
+    }
+
+    private void Apply(string content, string note, string date)
+    {
+        _lastContent = content;
+        _lastNote = note;
+        _lastDate = date;
+        var dark = IsDarkNow;
+        var accent = NativeTheme.Accent();
+        EnsureBrushes(accent, dark);
+        _en.Text = content;
+        _zh.Text = note;
+        _zh.IsVisible = note.Length > 0;
+        _date.Text = NativeTheme.DotDate(date);
+
+        _quote.Foreground = _quoteBrush;
+        _en.Foreground = _enBrush;
+        _zh.Foreground = _zhBrush;
+        _date.Foreground = _dateBrush;
+        // 中文边线
+        if (_zh.Parent is Border b)
+        {
+            b.BorderBrush = _accentBrush;
+        }
+        _bar.Fill = _barBrush;
         InvalidateVisual();
     }
 }

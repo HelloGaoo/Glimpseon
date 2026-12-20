@@ -369,9 +369,9 @@ public static class Config
         restartRequired: true);
 
     // Log
-    public static readonly ConfigItem<LogVerbosity> LogVerbosity = new("Log", "LogLevel", Glimpseon.Core.LogVerbosity.Info,
+    public static readonly ConfigItem<LogVerbosity> LogVerbosity = new("Log", "LogLevel", Glimpseon.Core.LogVerbosity.Debug,
         v => v.ToString(),
-        v => Enum.TryParse<LogVerbosity>(AsString(v), out var parsed) ? parsed : Glimpseon.Core.LogVerbosity.Info,
+        v => Enum.TryParse<LogVerbosity>(AsString(v), out var parsed) ? parsed : Glimpseon.Core.LogVerbosity.Debug,
         restartRequired: true);
     public static readonly ConfigItem<bool> DisableLog = new("Log", "DisableLog", false, restartRequired: true);
     public static readonly ConfigItem<int> LogMaxCount = new("Log", "MaxCount", 50, min: 10, max: 500);

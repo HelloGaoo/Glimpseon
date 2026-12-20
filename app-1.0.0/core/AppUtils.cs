@@ -521,7 +521,7 @@ public static class AppUtils
         LogVerbosity.Info => LogLevel.Info,
         LogVerbosity.Warning => LogLevel.Warning,
         LogVerbosity.Error => LogLevel.Error,
-        _ => LogLevel.Info,
+        _ => LogLevel.Debug,
     };
 
     public static bool RestartPromptSuppressed { get; set; }

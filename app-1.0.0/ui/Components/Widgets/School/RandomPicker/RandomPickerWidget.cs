@@ -97,10 +97,15 @@ public sealed class RandomPickerWidget : WidgetCardBase
 
         _rollTimer.Tick += (_, _) => TickRoll();
         SizeChanged += (_, _) => Relayout();
-        ActualThemeVariantChanged += (_, _) => ApplyPalette();
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            if (ShouldApplyThemeChange())
+            {
+                ApplyPalette();
+            }
+        };
         AppearanceChanged += ApplyPalette;
-
-        ReloadNames();
+        // 挂载时加载名单
     }
 
     protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)

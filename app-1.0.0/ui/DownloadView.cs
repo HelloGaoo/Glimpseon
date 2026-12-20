@@ -40,7 +40,11 @@ public class DownloadView : UserControl
     private readonly Dictionary<string, double> _progress = new();
     private readonly Dictionary<string, double> _lastProgressLog = new();
     private readonly Dictionary<string, CardControls> _cards = new();
-    private readonly List<(StackPanel SectionHost, Grid Grid, List<Control> Cards)> _sections = [];
+    private readonly List<SectionState> _sections = [];
+    private readonly Queue<(SoftwareEntry Software, SectionState Section)> _pendingCards = new();
+    private bool _cardBatchScheduled;
+    private static readonly SemaphoreSlim IconGate = new(2, 2);
+    private const int CardBatchSize = 4;
 
     private readonly object _stateLock = new();
     private string _mode = "single";
@@ -48,6 +52,14 @@ public class DownloadView : UserControl
     private Button? _selectAllButton;
 
     private Window? OwnerWindow => TopLevel.GetTopLevel(this) as Window;
+
+    private sealed class SectionState(Grid grid)
+    {
+        public Grid Grid { get; } = grid;
+        public List<Control> Cards { get; } = [];
+        public int Cols;
+        public int Placed;
+    }
 
     private sealed record CardControls(StackPanel StatusPanel, CheckBox SelectBox, Button DownloadButton,
         RingProgress Ring, TextBlock RingPercent, Panel RingHost)
@@ -181,7 +193,7 @@ public class DownloadView : UserControl
         dock.Children.Add(modeRow);
         stack.Children.Add(dock);
 
-        // 分区 .section-title 20/600 + .section-grid 动态列
+        // 分批构建卡片
         foreach (var category in DownloadCatalog.Categories)
         {
             stack.Children.Add(new TextBlock
@@ -199,20 +211,23 @@ public class DownloadView : UserControl
                 Margin = new Thickness(0, 0, 0, 16),
             };
             var sectionHost = new StackPanel();
-            var cardList = new List<Control>();
-            foreach (var software in category.Software)
-            {
-                var card = BuildSoftwareCard(software);
-                cardList.Add(card);
-            }
-            _sections.Add((sectionHost, grid, cardList));
+            var section = new SectionState(grid);
+            _sections.Add(section);
             sectionHost.Children.Add(grid);
             stack.Children.Add(sectionHost);
+            foreach (var software in category.Software)
+            {
+                _pendingCards.Enqueue((software, section));
+            }
         }
 
-        // 窗口尺寸变化重排列
-        AttachedToLogicalTree += (_, _) => Dispatcher.UIThread.Post(Relayout);
-        DetachedFromLogicalTree += (_, _) => { };
+        // 挂树分批构建
+        AttachedToLogicalTree += (_, _) => ScheduleCardBuild();
+        AttachedToVisualTree += (_, _) =>
+        {
+            Relayout();
+            ScheduleCardBuild();
+        };
         SizeChanged += (_, _) => Relayout();
 
         Content = Common.MakePageScroll(stack);
@@ -230,6 +245,41 @@ public class DownloadView : UserControl
             }
             UpdateSelectAllLabel();
             Log.Debug($"[下载] 模式切换: {mode}");
+        }
+    }
+
+    // 分批构建卡片
+    private void ScheduleCardBuild()
+    {
+        if (_cardBatchScheduled || _pendingCards.Count == 0)
+        {
+            return;
+        }
+        _cardBatchScheduled = true;
+        DispatcherTimer.RunOnce(BuildCardBatch, TimeSpan.FromMilliseconds(16), DispatcherPriority.Background);
+    }
+
+    private void BuildCardBatch()
+    {
+        _cardBatchScheduled = false;
+        if (_pendingCards.Count == 0 || VisualRoot is null)
+        {
+            return;
+        }
+        var built = 0;
+        while (_pendingCards.Count > 0 && built < CardBatchSize)
+        {
+            var (software, section) = _pendingCards.Dequeue();
+            section.Cards.Add(BuildSoftwareCard(software));
+            built++;
+        }
+        if (built > 0)
+        {
+            Relayout();
+        }
+        if (_pendingCards.Count > 0)
+        {
+            ScheduleCardBuild();
         }
     }
 
@@ -252,25 +302,68 @@ public class DownloadView : UserControl
             return;
         }
         var cols = CalcCols(avail);
-        foreach (var (_, grid, cards) in _sections)
+        foreach (var section in _sections)
         {
-            grid.Children.Clear();
-            grid.ColumnDefinitions.Clear();
-            grid.RowDefinitions.Clear();
-            for (var i = 0; i < cols; i++)
+            var grid = section.Grid;
+            var cards = section.Cards;
+            var rebuild = section.Cols != cols;
+            if (rebuild)
             {
-                grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(1, GridUnitType.Star)));
+                section.Cols = cols;
+                section.Placed = 0;
+                grid.Children.Clear();
+                grid.ColumnDefinitions.Clear();
+                for (var i = 0; i < cols; i++)
+                {
+                    grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(1, GridUnitType.Star)));
+                }
             }
-            for (var row = 0; row < (cards.Count + cols - 1) / cols; row++)
+            var rows = (cards.Count + cols - 1) / cols;
+            while (grid.RowDefinitions.Count < rows)
             {
                 grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             }
-            for (var i = 0; i < cards.Count; i++)
+            if (rebuild)
+            {
+                while (grid.RowDefinitions.Count > rows)
+                {
+                    grid.RowDefinitions.RemoveAt(grid.RowDefinitions.Count - 1);
+                }
+            }
+            for (var i = section.Placed; i < cards.Count; i++)
             {
                 Grid.SetRow(cards[i], i / cols);
                 Grid.SetColumn(cards[i], i % cols);
                 grid.Children.Add(cards[i]);
             }
+            section.Placed = cards.Count;
+        }
+    }
+
+    // 后台载图标
+    private static async Task LoadCardIconAsync(Image target, string path)
+    {
+        try
+        {
+            await IconGate.WaitAsync();
+            Bitmap bitmap;
+            try
+            {
+                bitmap = await Task.Run(() =>
+                {
+                    using var stream = File.OpenRead(path);
+                    return new Bitmap(stream);
+                });
+            }
+            finally
+            {
+                IconGate.Release();
+            }
+            target.Source = bitmap;
+        }
+        catch (Exception e)
+        {
+            Log.Debug($"[下载] 图标加载失败: {e.Message}");
         }
     }
 
@@ -327,14 +420,12 @@ public class DownloadView : UserControl
             var iconPath = DownloadCatalog.GetSoftwareIconPath(software.Icon);
             if (File.Exists(iconPath))
             {
-                icon.Source = new Bitmap(iconPath);
+                _ = LoadCardIconAsync(icon, iconPath);
             }
         }
         catch (Exception e)
         {
-
             Log.Debug($"[下载] 图标缺失留空: {e.Message}");
-            // 图标缺失 留占位
         }
 
         // .name-row gap 6: .name 18/600 单行省略 + .link-btn 20x20
@@ -785,5 +876,35 @@ public class DownloadView : UserControl
         {
             Log.Debug($"[下载] 打开链接失败 {url}: {e.Message}");
         }
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        if (!GlimpseonMain.JankTraceEnabled)
+        {
+            return base.MeasureOverride(availableSize);
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var size = base.MeasureOverride(availableSize);
+        if (sw.ElapsedMilliseconds >= 2)
+        {
+            GlimpseonMain.JankLog($"[JANK] {GetType().Name} Measure {sw.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+        }
+        return size;
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        if (!GlimpseonMain.JankTraceEnabled)
+        {
+            return base.ArrangeOverride(finalSize);
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var size = base.ArrangeOverride(finalSize);
+        if (sw.ElapsedMilliseconds >= 2)
+        {
+            GlimpseonMain.JankLog($"[JANK] {GetType().Name} Arrange {sw.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+        }
+        return size;
     }
 }

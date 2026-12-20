@@ -76,7 +76,7 @@ public sealed class CalendarMonthWidget : WidgetCardBase
         ["立冬"] = "立冬", ["小雪"] = "小雪", ["大雪"] = "大雪", ["冬至"] = "冬至",
     };
 
-    private static readonly Dictionary<(int Y, int M, int D), string> DayInfoCache = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int Y, int M, int D), string> DayInfoCache = new();
 
     private readonly TextBlock _monthText = new();
     private readonly TextBlock _yearText = new();
@@ -178,10 +178,68 @@ public sealed class CalendarMonthWidget : WidgetCardBase
 
         ApplyStyle();
         ActualThemeVariantChanged += (_, _) => { ApplyStyle(); RefreshCellsVisual(); };
-        // 原版 60s 跨日检查
+        // 跨日检查
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         _timer.Tick += (_, _) => CheckDayChange();
+        _monthText.Text = MonthNamesCn[_displayMonth - 1];
+        _yearText.Text = _displayYear.ToString();
+        if (PreviewSamples.Active)
+        {
+            _loaded = true;
+            RefreshCalendar();
+        }
+    }
+
+    private bool _loaded;
+    private int _warmVersion;
+
+    protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
         _timer.Start();
+        if (!_loaded)
+        {
+            _loaded = true;
+            _ = WarmAsync();
+        }
+    }
+
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        _timer.Stop();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    // 预热农历缓存
+    private async Task WarmAsync()
+    {
+        var year = _displayYear;
+        var month = _displayMonth;
+        var version = ++_warmVersion;
+        try
+        {
+            await Task.Run(() =>
+            {
+                var dim = DateTime.DaysInMonth(year, month);
+                for (var d = 1; d <= dim; d++)
+                {
+                    GetDaySubText(year, month, d);
+                }
+            });
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[CAL] 预热失败: {e.Message}");
+        }
+        if (version != _warmVersion)
+        {
+            return;
+        }
+        if (VisualRoot is null)
+        {
+            _loaded = false;
+            return;
+        }
         RefreshCalendar();
     }
 
@@ -203,7 +261,7 @@ public sealed class CalendarMonthWidget : WidgetCardBase
             Height = 24,
             CornerRadius = new CornerRadius(6),
             Child = g,
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Cursor = UiCursors.Hand,
         };
         btn.PointerEntered += (_, _) =>
             btn.Background = new SolidColorBrush(CardTheme.T("hover", CardIsDark));

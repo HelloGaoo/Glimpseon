@@ -262,27 +262,33 @@ public sealed class NotificationCenter
     }
 
     /// <summary>状态快照</summary>
-    public NotificationSnapshot Snapshot(string source, int take)
+    public NotificationSnapshot Snapshot(string source, int take) => SnapshotCore(source, take);
+
+    /// <summary>状态快照</summary>
+    public NotificationSnapshot SnapshotAll(int take) => SnapshotCore(null, take);
+
+    private NotificationSnapshot SnapshotCore(string? source, int take)
     {
         lock (_gate)
         {
             NotificationRecord? RecordOf(NotificationRequest request) => FindRecordLocked(request.Id);
+            bool Match(string value) => source is null || value == source;
 
             var active = _live.Values
-                .Where(r => r.Source == source)
+                .Where(r => Match(r.Source))
                 .OrderByDescending(r => r.CreatedAt)
                 .Select(RecordOf)
                 .OfType<NotificationRecord>()
                 .ToArray();
             var pending = _pending
-                .Where(r => r.Source == source)
+                .Where(r => Match(r.Source))
                 .Select(RecordOf)
                 .OfType<NotificationRecord>()
                 .ToArray();
             var activeIds = active.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
             var pendingIds = pending.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
             var recent = _history
-                .Where(r => r.Source == source && !activeIds.Contains(r.Id) && !pendingIds.Contains(r.Id))
+                .Where(r => Match(r.Source) && !activeIds.Contains(r.Id) && !pendingIds.Contains(r.Id))
                 .OrderByDescending(r => r.CreatedAt)
                 .Take(Math.Clamp(take, 1, 200))
                 .ToArray();

@@ -128,7 +128,13 @@ public sealed class PasswordGeneratorWidget : WidgetCardBase
 
         Generate();
         SizeChanged += (_, _) => FitValue();
-        ActualThemeVariantChanged += (_, _) => ApplyPalette();
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            if (ShouldApplyThemeChange())
+            {
+                ApplyPalette();
+            }
+        };
         AppearanceChanged += ApplyPalette;
     }
 

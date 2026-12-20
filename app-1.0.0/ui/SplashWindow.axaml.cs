@@ -31,6 +31,15 @@ public partial class SplashWindow : Window
     private double _currentProgress;
     private double _targetProgress;
     private DispatcherTimer? _animTimer;
+    private readonly System.Diagnostics.Stopwatch _animWatch = System.Diagnostics.Stopwatch.StartNew();
+    private double _lastAnimSeconds;
+    private readonly List<(double Value, TaskCompletionSource Tcs)> _progressWaiters = new();
+
+    // 进度动画
+    private const double MaxProgressPerSecond = 180;
+    private const double MinProgressPerSecond = 30;
+    private const double ProgressResponse = 20;
+    private const double MaxAnimStepSeconds = 0.03;
 
     private static bool MicaSupported =>
         OperatingSystem.IsWindows() && Environment.OSVersion.Version.Build >= 22000;
@@ -123,13 +132,14 @@ public partial class SplashWindow : Window
     {
         try
         {
-            if (File.Exists(iconPath))
+            var bitmap = AppIconCache.GetBitmap();
+            if (bitmap is not null)
             {
-                IconImage.Source = new Bitmap(iconPath);
+                IconImage.Source = bitmap;
             }
             else
             {
-                Log.Warning($"启动窗口图标不存在: {iconPath}");
+                Log.Warning($"启动窗口图标不可用: {iconPath}");
             }
         }
         catch (Exception e)
@@ -160,29 +170,76 @@ public partial class SplashWindow : Window
 
     public void SetProgress(double value)
     {
-        _targetProgress = Math.Clamp(value, 0, 100);
+        var clamped = Math.Clamp(value, 0, 100);
+        if (clamped <= _targetProgress)
+        {
+            CompleteReachedWaiters();
+            return;
+        }
+        _targetProgress = clamped;
         if (_animTimer is null)
         {
-            _animTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(8) };
+            _animTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(8) };
             _animTimer.Tick += AdvanceProgress;
         }
         if (!_animTimer.IsEnabled)
         {
+            _lastAnimSeconds = _animWatch.Elapsed.TotalSeconds;
             _animTimer.Start();
         }
     }
 
+    // 等待进度到位
+    public Task WaitForProgressAsync(double value)
+    {
+        if (_currentProgress >= value - 0.001)
+        {
+            return Task.CompletedTask;
+        }
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _progressWaiters.Add((value, tcs));
+        return tcs.Task;
+    }
+
     private void AdvanceProgress(object? sender, EventArgs e)
     {
+        var now = _animWatch.Elapsed.TotalSeconds;
+        var dt = Math.Clamp(now - _lastAnimSeconds, 0.001, MaxAnimStepSeconds);
+        _lastAnimSeconds = now;
         if (_currentProgress < _targetProgress)
         {
-            var step = Math.Max(1, (_targetProgress - _currentProgress) / 6);
-            _currentProgress = Math.Min(_currentProgress + step, _targetProgress);
+            var diff = _targetProgress - _currentProgress;
+            var speed = Math.Clamp(diff * ProgressResponse, MinProgressPerSecond, MaxProgressPerSecond);
+            _currentProgress = Math.Min(_targetProgress, _currentProgress + speed * dt);
+            if (_targetProgress - _currentProgress <= 0.001)
+            {
+                _currentProgress = _targetProgress;
+            }
             ProgressBar.Value = _currentProgress;
+            CompleteReachedWaiters();
         }
-        else
+        if (_currentProgress >= _targetProgress)
         {
+            _currentProgress = _targetProgress;
+            ProgressBar.Value = _currentProgress;
+            CompleteReachedWaiters();
             _animTimer?.Stop();
+        }
+    }
+
+    private void CompleteReachedWaiters()
+    {
+        if (_progressWaiters.Count == 0)
+        {
+            return;
+        }
+        for (var i = _progressWaiters.Count - 1; i >= 0; i--)
+        {
+            if (_currentProgress >= _progressWaiters[i].Value - 0.001)
+            {
+                _progressWaiters[i].Tcs.TrySetResult();
+                _progressWaiters.RemoveAt(i);
+            }
         }
     }
 }

@@ -97,7 +97,8 @@ internal static class SystemSampler
                 }
             }
         });
-        MicSampler.EnsureStarted();
+        // 麦克风后台启动
+        Task.Run(MicSampler.EnsureStarted);
     }
 
     private static bool _started;

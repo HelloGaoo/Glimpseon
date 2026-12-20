@@ -80,6 +80,10 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
     private JsonArray _sections = new();
     private string? _dataFile;
     private readonly DispatcherTimer _saveTimer;
+    private bool _loaded;
+    private bool _dirty;
+    private int _loadVersion;
+    private Task _saveChain = Task.CompletedTask;
 
     public NativeHomeworkBoardWidget(ComponentDefinition definition) : base(definition)
     {
@@ -93,19 +97,72 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
         if (PreviewSamples.Active)
         {
             _sections = PreviewSamples.HomeworkSections();
+            _loaded = true;
             Render();
         }
-        ActualThemeVariantChanged += (_, _) => Render();
-        AttachedToVisualTree += (_, _) =>
+        ActualThemeVariantChanged += (_, _) =>
         {
-            if (_dataFile is null && !string.IsNullOrEmpty(ComponentId))
+            if (ShouldApplyThemeChange())
             {
-                _dataFile = IOPath.Combine(Paths.DataUser, $"homework_{ComponentId}.json");
-                _sections = LoadFrom(_dataFile);
                 Render();
             }
         };
         Log.Debug("[HW] 作业板组件初始化(原生)");
+    }
+
+    protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (_loaded || string.IsNullOrEmpty(ComponentId))
+        {
+            return;
+        }
+        _loaded = true;
+        _dataFile = IOPath.Combine(Paths.DataUser, $"homework_{ComponentId}.json");
+        _ = LoadAsync();
+    }
+
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        _clearDoneTimer?.Stop();
+        _clearDoneArmed = false;
+        if (_saveTimer.IsEnabled)
+        {
+            _saveTimer.Stop();
+            Save();
+        }
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    // 后台读作业
+    private async Task LoadAsync()
+    {
+        var file = _dataFile;
+        if (file is null)
+        {
+            return;
+        }
+        var version = ++_loadVersion;
+        JsonArray? loaded = null;
+        try
+        {
+            loaded = await Task.Run(() => LoadFrom(file));
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[HW] 读取作业板失败: {e.Message}");
+        }
+        if (version != _loadVersion || loaded is null || _dirty)
+        {
+            return;
+        }
+        if (VisualRoot is null)
+        {
+            _loaded = false;
+            return;
+        }
+        _sections = loaded;
+        Render();
     }
 
     private bool IsDarkNow => CardIsDark;
@@ -131,17 +188,31 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
 
     private void Save()
     {
+        if (_dataFile is null)
+        {
+            return;
+        }
         try
         {
-            if (_dataFile is null)
-            {
-                return;
-            }
-            Directory.CreateDirectory(Paths.DataUser);
+            var file = _dataFile;
             var payload = new JsonObject { ["sections"] = (_sections ?? new JsonArray()).DeepClone() };
-            File.WriteAllText(_dataFile, payload.ToJsonString());
-            DailyLog.Record(DailyLog.HomeworkPrefix + ComponentId, payload);
-            Log.Debug($"[HW] 作业板已保存: {(_sections?.Count ?? 0)}个科目");
+            var text = payload.ToJsonString();
+            var prefix = DailyLog.HomeworkPrefix + ComponentId;
+            var sectionCount = _sections?.Count ?? 0;
+            _saveChain = _saveChain.ContinueWith(_ =>
+            {
+                try
+                {
+                    Directory.CreateDirectory(Paths.DataUser);
+                    File.WriteAllText(file, text);
+                    DailyLog.Record(prefix, payload);
+                    Log.Debug($"[HW] 作业板已保存: {sectionCount}个科目");
+                }
+                catch (Exception e)
+                {
+                    Log.Warning($"[HW] 保存作业板失败: {e.Message}");
+                }
+            }, TaskScheduler.Default);
         }
         catch (Exception e)
         {
@@ -152,6 +223,7 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
 
     private void Commit()
     {
+        _dirty = true;
         var clean = new JsonArray();
         foreach (var secNode in _sections!)
         {
@@ -236,7 +308,7 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
         _addSubBtn.Child = new TextBlock { Text = "+ " + AppUtils.Tr("homework.add_subject"), FontSize = WidgetType.Label, FontWeight = WidgetWeight.Title };
         _addSubBtn.Padding = new Thickness(10, 3);
         _addSubBtn.CornerRadius = new CornerRadius(WidgetSpace.RadiusInner);
-        _addSubBtn.Cursor = new Cursor(StandardCursorType.Hand);
+        _addSubBtn.Cursor = UiCursors.Hand;
         _addSubBtn.VerticalAlignment = VerticalAlignment.Center;
         _addSubBtn.PointerEntered += (_, _) =>
         {
@@ -246,6 +318,7 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
         _addSubBtn.PointerExited += (_, _) => Render();
         _addSubBtn.PointerReleased += (_, _) =>
         {
+            _dirty = true;
             _sections.Add(new JsonObject { ["title"] = "", ["items"] = new JsonArray() });
             Render();
         };
@@ -256,7 +329,7 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
         _clearDoneText.FontWeight = WidgetWeight.Title;
         _clearDoneBtn.Padding = new Thickness(10, 3);
         _clearDoneBtn.CornerRadius = new CornerRadius(WidgetSpace.RadiusInner);
-        _clearDoneBtn.Cursor = new Cursor(StandardCursorType.Hand);
+        _clearDoneBtn.Cursor = UiCursors.Hand;
         _clearDoneBtn.VerticalAlignment = VerticalAlignment.Center;
         _clearDoneBtn.PointerReleased += (_, _) =>
         {
@@ -501,13 +574,6 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
         InvalidateVisual();
     }
 
-    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
-    {
-        base.OnDetachedFromVisualTree(e);
-        _clearDoneTimer?.Stop();
-        _clearDoneArmed = false;
-    }
-
     private static void FitColumn(Grid col, bool stretch)
     {
         col.RowDefinitions.Clear();
@@ -591,7 +657,7 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
             Child = delText,
             Padding = new Thickness(7, 1),
             CornerRadius = new CornerRadius(4),
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Cursor = UiCursors.Hand,
             VerticalAlignment = VerticalAlignment.Center,
             Opacity = 0,
         };
@@ -676,7 +742,7 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
             Orientation = Orientation.Horizontal,
             Spacing = WidgetSpace.GapSm,
             Margin = new Thickness(3, 3, 3, 3),
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Cursor = UiCursors.Hand,
         };
         addRow.Children.Add(new TextBlock { Text = "+", FontSize = WidgetType.Label, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.55 });
         addRow.Children.Add(new TextBlock { Text = AppUtils.Tr("homework.add_item"), FontSize = WidgetType.Label, VerticalAlignment = VerticalAlignment.Center });
@@ -759,7 +825,7 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
             Height = 16,
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1.4),
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Cursor = UiCursors.Hand,
             Child = new TextBlock
             {
                 Text = "✓",
@@ -787,7 +853,7 @@ public sealed class NativeHomeworkBoardWidget : WidgetCardBase
             LineHeight = WidgetType.LineHeight(WidgetType.Body),
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Cursor = UiCursors.Hand,
         };
         textBlock.Foreground = done
             ? new SolidColorBrush(CardTheme.T("sub", dark), WidgetInk.FaintOpacity)

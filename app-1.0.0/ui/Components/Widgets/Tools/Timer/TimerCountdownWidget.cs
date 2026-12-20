@@ -68,7 +68,7 @@ public sealed class TimerCountdownWidget : WidgetCardBase
         FontWeight = WidgetWeight.Display,
         HorizontalAlignment = HorizontalAlignment.Left,
         VerticalAlignment = VerticalAlignment.Bottom,
-        Cursor = new Cursor(StandardCursorType.Hand),
+        Cursor = UiCursors.Hand,
         LetterSpacing = WidgetType.DisplaySpacing(58),
     };
     private readonly TextBox _cdEdit = new()
@@ -386,13 +386,7 @@ public sealed class TimerCountdownWidget : WidgetCardBase
 
         _ticker.Tick += (_, _) => Tick();
         SizeChanged += (_, _) => Relayout();
-        Config.ThemeColor.ValueChanged += _ =>
-        {
-            if (_ready)
-            {
-                ApplyCardStyle();
-            }
-        };
+        Config.ThemeColor.ValueChanged += OnThemeColorChanged;
 
         _ready = true;
         ApplyCardStyle();
@@ -403,9 +397,19 @@ public sealed class TimerCountdownWidget : WidgetCardBase
         SwitchMode(true);
     }
 
+    private void OnThemeColorChanged(string _)
+    {
+        if (_ready)
+        {
+            ApplyCardStyle();
+        }
+    }
+
     protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        Config.ThemeColor.ValueChanged -= OnThemeColorChanged;
+        Config.ThemeColor.ValueChanged += OnThemeColorChanged;
         EnsureTicker();
         _topLevel = TopLevel.GetTopLevel(this);
         _topLevel?.AddHandler(PointerPressedEvent, OnTopLevelPointerPressed,
@@ -415,6 +419,7 @@ public sealed class TimerCountdownWidget : WidgetCardBase
     protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        Config.ThemeColor.ValueChanged -= OnThemeColorChanged;
         _ticker.Stop();
         if (_topLevel is not null)
         {
@@ -595,7 +600,7 @@ public sealed class TimerCountdownWidget : WidgetCardBase
         }
         if (_stopwatch.IsRunning)
         {
-            UpdateStopwatchDisplay();
+            UpdateStopwatchDisplay(forceLayout: false);
         }
         if (!_cdRunning && !_stopwatch.IsRunning)
         {
@@ -649,7 +654,7 @@ public sealed class TimerCountdownWidget : WidgetCardBase
         _cdEnds.IsVisible = !_cdDone;
         _presetGrid.Opacity = active || _cdEditing ? 0.5 : 1;
         _cdTime.Foreground = _cdDone ? CardAccent.Brush() : CardInk.Fg(p);
-        _cdTime.Cursor = new Cursor(active || _cdDone ? StandardCursorType.Arrow : StandardCursorType.Hand);
+        _cdTime.Cursor = active || _cdDone ? UiCursors.Arrow : UiCursors.Hand;
         if (_cdEditing)
         {
             _cdEnds.Text = Tr("timer_countdown.edit_confirm_hint");
@@ -820,13 +825,18 @@ public sealed class TimerCountdownWidget : WidgetCardBase
         RebuildLaps();
     }
 
-    private void UpdateStopwatchDisplay()
+    private void UpdateStopwatchDisplay(bool forceLayout = true)
     {
         var elapsed = _stopwatch.Elapsed;
         var (main, tenths) = FormatStopwatch(elapsed);
+        var mainChanged = !string.Equals(_swTime.Text, main, StringComparison.Ordinal);
         _swTime.Text = main;
         _swTenths.Text = tenths;
-        Relayout();
+        // 秒位变才重排
+        if (forceLayout || mainChanged)
+        {
+            Relayout();
+        }
     }
 
     private void UpdateStopwatchChrome()

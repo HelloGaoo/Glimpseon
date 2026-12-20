@@ -36,7 +36,7 @@ public static class Log
     private static readonly string Timestamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
 
     private static bool _disabled;
-    private static LogLevel _level = LogLevel.Info;
+    private static LogLevel _level = LogLevel.Debug;
     private static int _maxCount = 50;
     private static int _maxDays = 30;
     private static string? _logFilePath;
@@ -253,13 +253,13 @@ public static class Log
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             var ex = e.ExceptionObject as Exception;
-            Critical($"[主线程问题] {ex?.GetType().Name}: {ex?.Message}\n{ex?.StackTrace}");
+            Critical(ex is null ? $"[主线程问题] {e.ExceptionObject}" : $"[主线程问题] {ex}");
         };
 
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
             var inner = e.Exception?.InnerExceptions?.Count > 0 ? e.Exception.InnerExceptions[0] : e.Exception?.InnerException;
-            Critical($"[Task问题] {inner?.GetType().Name}: {inner?.Message}\n{inner?.StackTrace}");
+            Critical(inner is null ? $"[Task问题] {e.Exception}" : $"[Task问题] {inner}");
             e.SetObserved();
         };
     }

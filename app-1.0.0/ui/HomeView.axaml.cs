@@ -46,6 +46,8 @@ public partial class HomeView : UserControl
     private GridMetrics? _gridMetrics;
     private readonly Dictionary<int, Panel> _pageWidgets = new();
     private Canvas _pagesStack = new();
+    // 翻页位移
+    private TranslateTransform _pagesTransform = new();
     private int _currentPageIndex;
     private bool _editModeActive;
     private string? _selectedPlacementId;
@@ -59,6 +61,7 @@ public partial class HomeView : UserControl
     private double _swipeLastDx;
     private Bitmap? _originalBitmap;
     private string? _draggingDefinitionId;
+    private ComponentLibraryWindow? _componentLibraryWindow;
     // 底部岛毛玻璃切片 brush
     private ImageBrush? _islandGlass;
 
@@ -85,11 +88,6 @@ public partial class HomeView : UserControl
         };
 
         _gridOverlay = new GridOverlay { IsVisible = false };
-        InitBackground();
-        InitPages();
-        InitBottomBar();
-        ComponentManager.LoadComponents();
-        ApplyPageVisibility();
 
         Config.BackgroundBlurRadius.ValueChanged += _ => ApplyBackgroundEffects();
         Config.WallpaperBrightness.ValueChanged += _ => ApplyBackgroundEffects();
@@ -107,9 +105,59 @@ public partial class HomeView : UserControl
         AddHandler(PointerMovedEvent, OnRootPointerMoved, RoutingStrategies.Tunnel);
         AddHandler(PointerReleasedEvent, OnRootPointerReleased, RoutingStrategies.Tunnel);
         AddHandler(PointerWheelChangedEvent, OnRootWheel, RoutingStrategies.Tunnel);
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        if (!GlimpseonMain.JankTraceEnabled)
+        {
+            return base.MeasureOverride(availableSize);
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var size = base.MeasureOverride(availableSize);
+        if (sw.ElapsedMilliseconds >= 2)
+        {
+            GlimpseonMain.JankLog($"[JANK] HomeView Measure {sw.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+        }
+        return size;
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        if (!GlimpseonMain.JankTraceEnabled)
+        {
+            return base.ArrangeOverride(finalSize);
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var size = base.ArrangeOverride(finalSize);
+        if (sw.ElapsedMilliseconds >= 2)
+        {
+            GlimpseonMain.JankLog($"[JANK] HomeView Arrange {sw.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+        }
+        return size;
+    }
+
+    // 分阶段初始化
+    public async Task InitializeContentAsync(Func<string, int, int, Task>? progress = null)
+    {
+        await ReportProgressAsync(progress, "home_layout", 0, 1);
+        InitBackground();
+        InitPages();
+        InitBottomBar();
+        await ReportProgressAsync(progress, "home_layout", 1, 1);
+
+        await ComponentManager.LoadComponentsAsync(
+            progress is null ? null : async (loaded, total) => await ReportProgressAsync(progress, "home_widget", loaded, total));
+
+        await ReportProgressAsync(progress, "home_visibility", 0, 1);
+        ApplyPageVisibility();
+        await ReportProgressAsync(progress, "home_visibility", 1, 1);
 
         Log.Info(AppUtils.Tr("home.init_complete"));
     }
+
+    private static Task ReportProgressAsync(Func<string, int, int, Task>? progress, string stage, int current, int total) =>
+        progress is null ? Task.CompletedTask : progress(stage, current, total);
 
     // 背景层
 
@@ -118,34 +166,113 @@ public partial class HomeView : UserControl
         Log.Debug("[HOME] 背景层就绪");
     }
 
-    public void SetWallpaper(string path)
+    private int _wallpaperRequest;
+    private int _glassBuild;
+
+    // 后台解码壁纸
+    public async Task SetWallpaperAsync(string path)
     {
         if (!File.Exists(path))
         {
             return;
         }
-        // 同一壁纸跳过重复解码
         if (_originalBitmap is not null && string.Equals(_wallpaperPath, path, StringComparison.OrdinalIgnoreCase))
         {
             Log.Debug($"[HOME] 壁纸未变化 跳过重复解码: {path}");
             return;
         }
+        var request = ++_wallpaperRequest;
+        Bitmap bitmap;
+        try
+        {
+            bitmap = await Task.Run(() => new Bitmap(path));
+        }
+        catch (Exception e)
+        {
+            Log.Error($"[HOME] 壁纸解码失败: {e.Message}");
+            return;
+        }
+        if (request != _wallpaperRequest)
+        {
+            bitmap.Dispose();
+            Log.Debug("[HOME] 壁纸解码结果已过期 丢弃");
+            return;
+        }
+        ApplyWallpaperBitmap(bitmap, path, request, scheduleGlass: false);
+        if (Config.ComponentCardBlur.Value > 0)
+        {
+            await BuildGlassBackdropAsync(path, request);
+        }
+    }
+
+    // 复用预解码壁纸
+    public void SetWallpaperPreloaded(string path, Bitmap predecoded)
+    {
+        if (!File.Exists(path))
+        {
+            predecoded.Dispose();
+            return;
+        }
+        if (_originalBitmap is not null && string.Equals(_wallpaperPath, path, StringComparison.OrdinalIgnoreCase))
+        {
+            predecoded.Dispose();
+            Log.Debug($"[HOME] 壁纸未变化 跳过重复解码: {path}");
+            return;
+        }
+        var request = ++_wallpaperRequest;
+        ApplyWallpaperBitmap(predecoded, path, request, scheduleGlass: true);
+    }
+
+    private void ApplyWallpaperBitmap(Bitmap bitmap, string path, int request, bool scheduleGlass)
+    {
+        var applyWatch = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             _originalBitmap?.Dispose();
-            _originalBitmap = new Bitmap(path);
+            _originalBitmap = bitmap;
             CurrentWallpaper = _originalBitmap;
             _wallpaperPath = path;
-            BuildGlassBackdrop(path);
+            // 毛玻璃底图
+            if (Config.ComponentCardBlur.Value > 0)
+            {
+                // 回收旧底图
+                _glassBuild++;
+                if (GlassBackdrop is not null)
+                {
+                    RetireGlassBackdrop(GlassBackdrop);
+                    GlassBackdrop = null;
+                }
+                if (scheduleGlass)
+                {
+                    _ = BuildGlassBackdropAsync(path, request);
+                }
+            }
+            else
+            {
+                _glassBuild++;
+                if (GlassBackdrop is not null)
+                {
+                    RetireGlassBackdrop(GlassBackdrop);
+                    GlassBackdrop = null;
+                }
+            }
             ApplyBackgroundEffects();
             // 底图换实例 岛切片要换源
             ApplyIslandStyle();
-            Log.Info($"[HOME] 壁纸已应用: {path}");
+            Log.Info($"[HOME] 壁纸已应用: {path}（应用 {applyWatch.ElapsedMilliseconds}ms）");
             // 壁纸变更触发取色
             _ = ThemeColorService.ApplyFromWallpaperAsync(path);
         }
         catch (Exception e)
         {
+            if (ReferenceEquals(_originalBitmap, bitmap))
+            {
+                _originalBitmap = null;
+                CurrentWallpaper = null;
+                _wallpaperPath = null;
+                BackgroundImage.Source = null;
+            }
+            bitmap.Dispose();
             Log.Error($"[HOME] 壁纸应用失败: {e.Message}");
         }
     }
@@ -169,76 +296,146 @@ public partial class HomeView : UserControl
 
     public static Bitmap? CurrentWallpaper { get; private set; }
 
-    private static void BuildGlassBackdrop(string path)
+    private sealed class GlassBackdropData
     {
+        public required byte[] Pixels;
+        public required float[] Luminance;
+        public int Width;
+        public int Height;
+        public double SourceLuma;
+        public bool Dark;
+    }
+
+    // 后台生成底图
+    private async Task BuildGlassBackdropAsync(string path, int request)
+    {
+        var blur = Config.ComponentCardBlur.Value;
+        if (blur <= 0 || !File.Exists(path))
+        {
+            return;
+        }
+        var build = ++_glassBuild;
+        var scrimMode = Config.GlassScrimMode.Value;
+        var scrimStrength = Config.GlassScrimStrength.Value;
+        GlassBackdropData? data;
         try
         {
-            using var src = SkiaSharp.SKBitmap.Decode(path);
-            if (src is null)
-            {
-                return;
-            }
-            BuildLuminanceGrid(src);
-            const int targetW = 520;
-            var scale = Math.Min(1f, targetW / (float)src.Width);
-            var w = Math.Max(1, (int)(src.Width * scale));
-            var h = Math.Max(1, (int)(src.Height * scale));
-            using var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo(w, h));
-            var canvas = surface.Canvas;
-            canvas.Clear(SkiaSharp.SKColors.Black);
-            canvas.Scale(scale);
-            // 模糊半径取毛玻璃强度
-            var sigma = Math.Max(0.5f, Config.ComponentCardBlur.Value * 1.3f);
-            using var paint = new SkiaSharp.SKPaint
-            {
-                // sigma 按原图尺寸
-                ImageFilter = SkiaSharp.SKImageFilter.CreateBlur(sigma, sigma),
-            };
-            var sampling = new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Linear, SkiaSharp.SKMipmapMode.None);
-            canvas.DrawBitmap(src, 0, 0, sampling, paint);
-            // 压暗
-            using var dim = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(0, 0, 0, GlassDimAlpha) };
-            canvas.DrawRect(new SkiaSharp.SKRect(0, 0, src.Width, src.Height), dim);
-            // 叠加玻璃底色
-            var scrimMode = Math.Clamp(Config.GlassScrimMode.Value, 0, 3);
-            var scrimStrength = Math.Clamp(Config.GlassScrimStrength.Value, 0, 60) / 100.0 * ScrimFactor;
-            var hasScrim = scrimMode != 3 && scrimStrength > 0;
-            if (hasScrim)
-            {
-                // 自动取深色
-                var light = scrimMode == 1;
-                var alpha = (byte)Math.Round(scrimStrength * 255);
-                using var scrim = new SkiaSharp.SKPaint
-                {
-                    Color = light
-                        ? new SkiaSharp.SKColor(255, 255, 255, alpha)
-                        : new SkiaSharp.SKColor(0, 0, 0, alpha),
-                };
-                canvas.DrawRect(new SkiaSharp.SKRect(0, 0, src.Width, src.Height), scrim);
-            }
-            // 合成明暗
-            var glassLuma = _sourceLuma * (1 - GlassDimAlpha / 255.0);
-            if (hasScrim)
-            {
-                glassLuma = scrimMode == 1
-                    ? glassLuma + (1 - glassLuma) * scrimStrength
-                    : glassLuma * (1 - scrimStrength);
-            }
-            GlassBackdropDark = glassLuma < 0.5;
-            canvas.Flush();
-            using var img = surface.Snapshot();
-            using var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90);
-            using var ms = new MemoryStream(data.ToArray());
-            var bmp = new Bitmap(ms);
-            // 延迟释放旧底图
-            RetireGlassBackdrop(GlassBackdrop);
-            GlassBackdrop = bmp;
-            Log.Debug($"[HOME] 毛玻璃底图 {w}x{h}");
+            data = await Task.Run(() => BuildGlassBackdropData(path, blur, scrimMode, scrimStrength));
         }
         catch (Exception e)
         {
             Log.Warning($"[HOME] 毛玻璃底图生成失败: {e.Message}");
+            return;
         }
+        if (data is null || build != _glassBuild || request != _wallpaperRequest)
+        {
+            return;
+        }
+        try
+        {
+            ApplyGlassBackdropData(data);
+            ApplyIslandStyle();
+            BackdropChanged?.Invoke();
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[HOME] 毛玻璃底图应用失败: {e.Message}");
+        }
+    }
+
+    private static GlassBackdropData? BuildGlassBackdropData(string path, int blur, int scrimMode, int scrimStrength)
+    {
+        using var src = SkiaSharp.SKBitmap.Decode(path);
+        if (src is null)
+        {
+            return null;
+        }
+        var (grid, sourceLuma) = BuildLuminanceGrid(src);
+        const int targetW = 520;
+        var scale = Math.Min(1f, targetW / (float)src.Width);
+        var w = Math.Max(1, (int)(src.Width * scale));
+        var h = Math.Max(1, (int)(src.Height * scale));
+        using var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo(w, h, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul));
+        var canvas = surface.Canvas;
+        canvas.Clear(SkiaSharp.SKColors.Black);
+        canvas.Scale(scale);
+        // 毛玻璃半径
+        var sigma = Math.Max(0.5f, blur * 1.3f);
+        using var paint = new SkiaSharp.SKPaint
+        {
+            // 按原图尺寸
+            ImageFilter = SkiaSharp.SKImageFilter.CreateBlur(sigma, sigma),
+        };
+        var sampling = new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Linear, SkiaSharp.SKMipmapMode.None);
+        canvas.DrawBitmap(src, 0, 0, sampling, paint);
+        // 压暗
+        using var dim = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(0, 0, 0, GlassDimAlpha) };
+        canvas.DrawRect(new SkiaSharp.SKRect(0, 0, src.Width, src.Height), dim);
+        // 叠加玻璃底色
+        var mode = Math.Clamp(scrimMode, 0, 3);
+        var strength = Math.Clamp(scrimStrength, 0, 60) / 100.0 * ScrimFactor;
+        var hasScrim = mode != 3 && strength > 0;
+        if (hasScrim)
+        {
+            // 自动取深色
+            var light = mode == 1;
+            var alpha = (byte)Math.Round(strength * 255);
+            using var scrim = new SkiaSharp.SKPaint
+            {
+                Color = light
+                    ? new SkiaSharp.SKColor(255, 255, 255, alpha)
+                    : new SkiaSharp.SKColor(0, 0, 0, alpha),
+            };
+            canvas.DrawRect(new SkiaSharp.SKRect(0, 0, src.Width, src.Height), scrim);
+        }
+        // 合成明暗
+        var glassLuma = sourceLuma * (1 - GlassDimAlpha / 255.0);
+        if (hasScrim)
+        {
+            glassLuma = mode == 1
+                ? glassLuma + (1 - glassLuma) * strength
+                : glassLuma * (1 - strength);
+        }
+        canvas.Flush();
+        using var img = surface.Snapshot();
+        using var pixmap = img.PeekPixels();
+        var rowBytes = w * 4;
+        var pixels = new byte[rowBytes * h];
+        var srcStride = pixmap.RowBytes;
+        var srcPtr = pixmap.GetPixels();
+        for (var row = 0; row < h; row++)
+        {
+            System.Runtime.InteropServices.Marshal.Copy(IntPtr.Add(srcPtr, row * srcStride), pixels, row * rowBytes, rowBytes);
+        }
+        return new GlassBackdropData
+        {
+            Pixels = pixels,
+            Luminance = grid,
+            Width = w,
+            Height = h,
+            SourceLuma = sourceLuma,
+            Dark = glassLuma < 0.5,
+        };
+    }
+
+    private static void ApplyGlassBackdropData(GlassBackdropData data)
+    {
+        var info = new PixelSize(data.Width, data.Height);
+        var bmp = new WriteableBitmap(info, new Vector(96, 96), Avalonia.Platform.PixelFormat.Bgra8888, Avalonia.Platform.AlphaFormat.Premul);
+        var rowBytes = data.Width * 4;
+        using (var fb = bmp.Lock())
+        {
+            for (var row = 0; row < data.Height; row++)
+            {
+                System.Runtime.InteropServices.Marshal.Copy(data.Pixels, row * rowBytes, IntPtr.Add(fb.Address, row * fb.RowBytes), rowBytes);
+            }
+        }
+        _luminance = data.Luminance;
+        _sourceLuma = data.SourceLuma;
+        GlassBackdropDark = data.Dark;
+        RetireGlassBackdrop(GlassBackdrop);
+        GlassBackdrop = bmp;
+        Log.Debug($"[HOME] 毛玻璃底图 {data.Width}x{data.Height}");
     }
 
     // 延迟释放
@@ -252,31 +449,23 @@ public partial class HomeView : UserControl
     }
 
     // 亮度网格
-    private static void BuildLuminanceGrid(SkiaSharp.SKBitmap src)
+    private static (float[] Grid, double SourceLuma) BuildLuminanceGrid(SkiaSharp.SKBitmap src)
     {
-        try
+        var grid = new float[LumaCols * LumaRows];
+        double sum = 0;
+        for (var gy = 0; gy < LumaRows; gy++)
         {
-            var grid = new float[LumaCols * LumaRows];
-            double sum = 0;
-            for (var gy = 0; gy < LumaRows; gy++)
+            var sy = Math.Min(src.Height - 1, (int)((gy + 0.5f) * src.Height / LumaRows));
+            for (var gx = 0; gx < LumaCols; gx++)
             {
-                var sy = Math.Min(src.Height - 1, (int)((gy + 0.5f) * src.Height / LumaRows));
-                for (var gx = 0; gx < LumaCols; gx++)
-                {
-                    var sx = Math.Min(src.Width - 1, (int)((gx + 0.5f) * src.Width / LumaCols));
-                    var c = src.GetPixel(sx, sy);
-                    var luma = (c.Red * 0.299f + c.Green * 0.587f + c.Blue * 0.114f) / 255f;
-                    grid[gy * LumaCols + gx] = luma;
-                    sum += luma;
-                }
+                var sx = Math.Min(src.Width - 1, (int)((gx + 0.5f) * src.Width / LumaCols));
+                var c = src.GetPixel(sx, sy);
+                var luma = (c.Red * 0.299f + c.Green * 0.587f + c.Blue * 0.114f) / 255f;
+                grid[gy * LumaCols + gx] = luma;
+                sum += luma;
             }
-            _luminance = grid;
-            _sourceLuma = sum / grid.Length;
         }
-        catch (Exception e)
-        {
-            Log.Warning($"[HOME] 亮度网格生成失败: {e.Message}");
-        }
+        return (grid, sum / grid.Length);
     }
 
     // 区域平均亮度
@@ -317,6 +506,12 @@ public partial class HomeView : UserControl
         }
         if (_wallpaperPath is not { } path || Config.ComponentCardBlur.Value <= 0)
         {
+            _glassBuild++;
+            if (Config.ComponentCardBlur.Value <= 0 && GlassBackdrop is not null)
+            {
+                RetireGlassBackdrop(GlassBackdrop);
+                GlassBackdrop = null;
+            }
             ApplyIslandStyle();
             BackdropChanged?.Invoke();
             return;
@@ -325,13 +520,11 @@ public partial class HomeView : UserControl
         DispatcherTimer.RunOnce(() =>
         {
             _glassRebuildQueued = false;
-            if (_wallpaperPath is not { } latest)
+            if (_wallpaperPath is not { } latest || Config.ComponentCardBlur.Value <= 0)
             {
                 return;
             }
-            BuildGlassBackdrop(latest);
-            ApplyIslandStyle();
-            BackdropChanged?.Invoke();
+            _ = BuildGlassBackdropAsync(latest, _wallpaperRequest);
         }, TimeSpan.FromMilliseconds(120));
     }
 
@@ -350,6 +543,8 @@ public partial class HomeView : UserControl
     private void InitPages()
     {
         _pagesStack = new Canvas { ClipToBounds = true };
+        _pagesTransform = new TranslateTransform();
+        _pagesStack.RenderTransform = _pagesTransform;
         PagesContainer.Children.Add(_pagesStack);
         PagesContainer.SizeChanged += (_, _) => LayoutPages();
 
@@ -379,17 +574,17 @@ public partial class HomeView : UserControl
         }
         else
         {
-        var canvas = new Canvas { ClipToBounds = true };
+            var canvas = new Canvas { ClipToBounds = true };
             canvas.SizeChanged += (_, _) =>
-        {
-            foreach (var child in canvas.Children)
             {
-                if (child is DraggableContainer container)
+                foreach (var child in canvas.Children)
                 {
-                    container.ApplyPercent();
+                    if (child is DraggableContainer container)
+                    {
+                        container.ApplyPercent();
+                    }
                 }
-            }
-        };
+            };
             panel = canvas;
         }
         _pagesStack.Children.Add(panel);
@@ -421,7 +616,7 @@ public partial class HomeView : UserControl
         }
         _pagesStack.Width = Count * w;
         _pagesStack.Height = h;
-        Canvas.SetLeft(_pagesStack, -_currentPageIndex * w);
+        _pagesTransform.X = -_currentPageIndex * w;
     }
 
     private void ApplyPageVisibility(HashSet<int>? visiblePages = null)
@@ -435,6 +630,12 @@ public partial class HomeView : UserControl
             instance.IsVisible = visiblePages.Contains(pageIndex) && enabled;
         }
     }
+
+    internal int PageCountForPerf => Count;
+
+    internal int CurrentPageForPerf => _currentPageIndex;
+
+    internal void SwitchPageForPerf(int index) => GoToPage(index, animate: false);
 
     private void GoToPage(int index, bool animate = true)
     {
@@ -468,7 +669,7 @@ public partial class HomeView : UserControl
         }
         else
         {
-            Canvas.SetLeft(_pagesStack, targetX);
+            _pagesTransform.X = targetX;
             ApplyPageVisibility();
             PageIndicator.SetCurrent(_currentPageIndex);
         }
@@ -483,7 +684,7 @@ public partial class HomeView : UserControl
 
     private void AnimatePagesStackTo(double targetX, Action finished)
     {
-        _animFromX = Canvas.GetLeft(_pagesStack);
+        _animFromX = _pagesTransform.X;
         if (double.IsNaN(_animFromX))
         {
             _animFromX = 0;
@@ -491,7 +692,7 @@ public partial class HomeView : UserControl
         _animToX = targetX;
         if (Math.Abs(_animToX - _animFromX) < 0.5)
         {
-            Canvas.SetLeft(_pagesStack, targetX);
+            _pagesTransform.X = targetX;
             finished();
             return;
         }
@@ -506,12 +707,12 @@ public partial class HomeView : UserControl
             var t = Math.Min(1.0, _pageAnimStopwatch.Elapsed.TotalMilliseconds / durationMs);
             // OutCubic: 1 - (1-t)^3
             var eased = 1 - Math.Pow(1 - t, 3);
-            Canvas.SetLeft(_pagesStack, _animFromX + (_animToX - _animFromX) * eased);
+            _pagesTransform.X = _animFromX + (_animToX - _animFromX) * eased;
             if (t >= 1.0)
             {
                 _pageAnimTimer?.Stop();
                 _pageAnimTimer = null;
-                Canvas.SetLeft(_pagesStack, _animToX);
+                _pagesTransform.X = _animToX;
                 Log.Debug($"[ANIM] 完成 to={_animToX:F0}");
                 finished();
             }
@@ -595,7 +796,7 @@ public partial class HomeView : UserControl
                 dx *= 0.3;
             }
             _swipeLastDx = dx;
-            Canvas.SetLeft(_pagesStack, -_currentPageIndex * w + dx);
+            _pagesTransform.X = -_currentPageIndex * w + dx;
         }
     }
 
@@ -1153,14 +1354,36 @@ public partial class HomeView : UserControl
         }
     }
 
-    public void OpenComponentEditWindow()
+    public ComponentLibraryWindow OpenComponentEditWindow()
     {
+        if (_componentLibraryWindow is { } current)
+        {
+            WindowWarmShow.ActivateOrShow(current, MainWindow);
+            return current;
+        }
         EnterEditMode();
         var library = new ComponentLibraryWindow(ComponentRegistry,
             () => ComponentManager.GetDefinitionCountsOnPage(_currentPageIndex));
+        _componentLibraryWindow = library;
+        WindowWarmShow.Track(library);
         library.DefinitionActivated = AddComponentById;
-        library.Closed += (_, _) => ExitEditMode();
-        library.Show();
+        library.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_componentLibraryWindow, library))
+            {
+                _componentLibraryWindow = null;
+            }
+            ExitEditMode();
+        };
+        _ = ShowLibraryAsync(library, MainWindow);
+        return library;
+    }
+
+    private static async Task ShowLibraryAsync(ComponentLibraryWindow library, Window owner)
+    {
+        // 让出当前帧
+        await Task.Delay(20);
+        _ = WindowWarmShow.ShowCenteredAsync(library, owner);
     }
 
     // 双击组件库卡片添加到当前页中心
@@ -1195,6 +1418,7 @@ public partial class HomeView : UserControl
 
     public void EnterEditMode()
     {
+        var editWatch = System.Diagnostics.Stopwatch.StartNew();
         _editModeActive = true;
         UpdateGridMetrics();
         var meta = PageManager.GetPage(_currentPageIndex);
@@ -1212,12 +1436,16 @@ public partial class HomeView : UserControl
         ArrangeBtn.IsVisible = true;
         RenamePageBtn.IsVisible = true;
         DelPageBtn.IsVisible = true;
+        GlimpseonMain.JankLog($"[JANK] EditMode setup {editWatch.ElapsedMilliseconds}ms");
+        editWatch.Restart();
         SetAllDraggable(true);
+        GlimpseonMain.JankLog($"[JANK] EditMode draggable {editWatch.ElapsedMilliseconds}ms");
         Log.Info("[HOME] 进入编辑模式");
     }
 
     public void ExitEditMode()
     {
+        var exitWatch = System.Diagnostics.Stopwatch.StartNew();
         _editModeActive = false;
         DeselectAll();
         _gridOverlay.IsVisible = false;
@@ -1225,7 +1453,10 @@ public partial class HomeView : UserControl
         ArrangeBtn.IsVisible = false;
         RenamePageBtn.IsVisible = false;
         DelPageBtn.IsVisible = false;
+        GlimpseonMain.JankLog($"[JANK] ExitEditMode setup {exitWatch.ElapsedMilliseconds}ms");
+        exitWatch.Restart();
         SetAllDraggable(false);
+        GlimpseonMain.JankLog($"[JANK] ExitEditMode draggable {exitWatch.ElapsedMilliseconds}ms");
         Log.Debug("[HOME] 退出编辑模式");
     }
 

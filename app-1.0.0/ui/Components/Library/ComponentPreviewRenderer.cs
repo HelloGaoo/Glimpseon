@@ -39,9 +39,14 @@ internal sealed class ComponentPreviewRenderer : IDisposable
     private static int _generation;
     private Window? _host;
     private Canvas? _stage;
+    private bool _disposed;
 
-    public async Task<Bitmap?> GetAsync(ComponentDefinition definition)
+    public async Task<Bitmap?> GetAsync(ComponentDefinition definition, bool useDiskCache = true)
     {
+        if (_disposed)
+        {
+            return null;
+        }
         var theme = Application.Current?.ActualThemeVariant;
         if (theme != _cacheTheme)
         {
@@ -53,6 +58,33 @@ internal sealed class ComponentPreviewRenderer : IDisposable
             return cached;
         }
         var generation = _generation;
+        // 磁盘预览缓存
+        if (useDiskCache)
+        {
+            var diskPath = ResolveDiskPreview(definition);
+            if (diskPath is not null)
+            {
+                try
+                {
+                    var diskBitmap = await Task.Run(() =>
+                    {
+                        using var stream = File.OpenRead(diskPath);
+                        return new Bitmap(stream);
+                    });
+                    if (_disposed || generation != _generation)
+                    {
+                        diskBitmap.Dispose();
+                        return null;
+                    }
+                    Cache[definition.Id] = diskBitmap;
+                    return diskBitmap;
+                }
+                catch (Exception e)
+                {
+                    Log.Debug($"[组件库] 磁盘预览读取失败 {definition.Id}: {e.Message}");
+                }
+            }
+        }
         RenderTargetBitmap? bitmap = null;
         Control? widget = null;
         using var preview = PreviewSamples.Begin();
@@ -70,6 +102,10 @@ internal sealed class ComponentPreviewRenderer : IDisposable
             ClearTransitions(widget);
             // 等布局稳定
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            if (_disposed || generation != _generation)
+            {
+                return null;
+            }
             widget.Measure(new Size(width, height));
             widget.Arrange(new Rect(0, 0, width, height));
             bitmap = new RenderTargetBitmap(
@@ -90,13 +126,58 @@ internal sealed class ComponentPreviewRenderer : IDisposable
                 _stage?.Children.Remove(widget);
             }
         }
-        if (generation != _generation)
+        if (_disposed || generation != _generation)
         {
             bitmap?.Dispose();
             return null;
         }
         Cache[definition.Id] = bitmap;
         return bitmap;
+    }
+
+    private static readonly string DiskPreviewRoot =
+        string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GLIMPSEON_DUMP_PREVIEWS"))
+            ? Path.Combine(AppContext.BaseDirectory, "obj", "preview-new")
+            : Environment.GetEnvironmentVariable("GLIMPSEON_DUMP_PREVIEWS")!;
+
+    private static Dictionary<string, string>? _diskHashCache;
+    private static string _diskHashVariant = "";
+
+    // 磁盘缓存路径
+    private static string? ResolveDiskPreview(ComponentDefinition definition)
+    {
+        try
+        {
+            var variantKey = PreviewVariantKey();
+            var cachePath = Path.Combine(CacheDirectory(DiskPreviewRoot, variantKey), definition.Id + ".png");
+            if (!IsUsableFile(cachePath))
+            {
+                return null;
+            }
+            if (_diskHashCache is null || _diskHashVariant != variantKey)
+            {
+                var manifest = LoadDumpManifest(Path.Combine(DiskPreviewRoot, DumpManifestFile));
+                var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                if (manifest.Variants.TryGetValue(variantKey, out var variant))
+                {
+                    foreach (var (id, entry) in variant.Entries)
+                    {
+                        map[id] = entry.Hash;
+                    }
+                }
+                _diskHashCache = map;
+                _diskHashVariant = variantKey;
+            }
+            return _diskHashCache.TryGetValue(definition.Id, out var hash)
+                && string.Equals(hash, PreviewFingerprint(definition), StringComparison.Ordinal)
+                ? cachePath
+                : null;
+        }
+        catch (Exception e)
+        {
+            Log.Debug($"[组件库] 磁盘缓存检查失败: {e.Message}");
+            return null;
+        }
     }
 
     public void Clear()
@@ -111,62 +192,117 @@ internal sealed class ComponentPreviewRenderer : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
         _stage?.Children.Clear();
         _stage = null;
         _host?.Close();
         _host = null;
     }
 
-    // 调试导出 按指纹增量
+    // 预览主题分档
+    private static string PreviewVariantKey() =>
+        Application.Current?.ActualThemeVariant == ThemeVariant.Dark ? "dark" : "light";
+
+    private static string CacheDirectory(string dir, string variantKey) =>
+        Path.Combine(dir, ".preview-cache", variantKey);
+
+    // 预览增量缓存
     internal static async Task<(int Exported, int Skipped)> DumpAllAsync(
-        string dir, IEnumerable<ComponentDefinition> defs, bool force = false)
+        string dir, IEnumerable<ComponentDefinition> defs, bool force = false,
+        Func<int, int, Task>? progress = null, CancellationToken token = default)
     {
         Directory.CreateDirectory(dir);
+        var variantKey = PreviewVariantKey();
+        var cacheDir = CacheDirectory(dir, variantKey);
+        Directory.CreateDirectory(cacheDir);
         var defList = defs.ToList();
         var manifestPath = Path.Combine(dir, DumpManifestFile);
         var manifest = LoadDumpManifest(manifestPath);
+        if (!manifest.Variants.TryGetValue(variantKey, out var variantManifest))
+        {
+            variantManifest = new DumpManifestVariant();
+            manifest.Variants[variantKey] = variantManifest;
+        }
         if (force)
         {
-            manifest.Entries.Clear();
+            variantManifest.Entries.Clear();
         }
         var exported = 0;
         var skipped = 0;
-        using var renderer = new ComponentPreviewRenderer();
-        try
+        ComponentPreviewRenderer? renderer = null;
+        async Task ProcessAsync(ComponentDefinition def)
         {
-            foreach (var def in defList)
+            var pngPath = Path.Combine(dir, def.Id + ".png");
+            var cachePath = Path.Combine(cacheDir, def.Id + ".png");
+            var hash = PreviewFingerprint(def);
+            var publishedKey = variantKey + ":" + hash;
+            try
             {
-                var pngPath = Path.Combine(dir, def.Id + ".png");
-                var hash = PreviewFingerprint(def);
-                if (!force
-                    && manifest.Entries.TryGetValue(def.Id, out var known)
+                var cacheReady = !force
+                    && variantManifest.Entries.TryGetValue(def.Id, out var known)
                     && string.Equals(known.Hash, hash, StringComparison.Ordinal)
-                    && IsUsableFile(pngPath))
+                    && IsUsableFile(cachePath);
+                var publishedReady = manifest.Published.TryGetValue(def.Id, out var published)
+                    && string.Equals(published, publishedKey, StringComparison.Ordinal)
+                    && IsUsableFile(pngPath);
+                if (cacheReady)
                 {
+                    // 复用主题缓存
+                    if (!publishedReady)
+                    {
+                        File.Copy(cachePath, pngPath, true);
+                        manifest.Published[def.Id] = publishedKey;
+                    }
                     skipped++;
-                    continue;
+                    return;
                 }
-                var bitmap = await renderer.GetAsync(def);
+                renderer ??= new ComponentPreviewRenderer();
+                var bitmap = await renderer.GetAsync(def, useDiskCache: !force);
                 if (bitmap is null)
                 {
-                    continue;
+                    return;
                 }
-                using (var stream = File.Create(pngPath))
+                using (var stream = File.Create(cachePath))
                 {
                     bitmap.Save(stream, new PngBitmapEncoderOptions());
                 }
-                manifest.Entries[def.Id] = new DumpManifestEntry
+                File.Copy(cachePath, pngPath, true);
+                manifest.Published[def.Id] = publishedKey;
+                variantManifest.Entries[def.Id] = new DumpManifestEntry
                 {
                     Hash = hash,
                     ExportedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
                 };
                 exported++;
             }
+            catch (Exception e)
+            {
+                Log.Warning($"[PREVIEW] 导出失败 {def.Id}: {e.Message}");
+            }
+        }
+        try
+        {
+            for (var i = 0; i < defList.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                await ProcessAsync(defList[i]);
+                if (progress is not null)
+                {
+                    await progress(i + 1, defList.Count);
+                }
+            }
         }
         finally
         {
+            renderer?.Dispose();
             // 保留已完成项
             SaveDumpManifest(manifestPath, manifest);
+            _diskHashCache = null;
+            _diskHashVariant = "";
         }
         return (exported, skipped);
     }
@@ -174,18 +310,26 @@ internal sealed class ComponentPreviewRenderer : IDisposable
     // 统计待导出项
     internal static int CountPending(string dir, IEnumerable<ComponentDefinition> defs, bool force = false)
     {
+        var variantKey = PreviewVariantKey();
+        var cacheDir = CacheDirectory(dir, variantKey);
         var manifest = LoadDumpManifest(Path.Combine(dir, DumpManifestFile));
-        if (force)
-        {
-            manifest.Entries.Clear();
-        }
+        manifest.Variants.TryGetValue(variantKey, out var variantManifest);
         var pending = 0;
         foreach (var def in defs)
         {
             var pngPath = Path.Combine(dir, def.Id + ".png");
-            if (!manifest.Entries.TryGetValue(def.Id, out var known)
-                || !string.Equals(known.Hash, PreviewFingerprint(def), StringComparison.Ordinal)
-                || !IsUsableFile(pngPath))
+            var cachePath = Path.Combine(cacheDir, def.Id + ".png");
+            var hash = PreviewFingerprint(def);
+            var publishedKey = variantKey + ":" + hash;
+            var cacheReady = !force
+                && variantManifest is not null
+                && variantManifest.Entries.TryGetValue(def.Id, out var known)
+                && string.Equals(known.Hash, hash, StringComparison.Ordinal)
+                && IsUsableFile(cachePath);
+            var publishedReady = manifest.Published.TryGetValue(def.Id, out var published)
+                && string.Equals(published, publishedKey, StringComparison.Ordinal)
+                && IsUsableFile(pngPath);
+            if (!cacheReady || !publishedReady)
             {
                 pending++;
             }
@@ -194,8 +338,8 @@ internal sealed class ComponentPreviewRenderer : IDisposable
     }
 
     // 渲染变更递增
-    private const int DumpRenderRevision = 1;
-    private const int DumpManifestVersion = 1;
+    private const int DumpRenderRevision = 3;
+    private const int DumpManifestVersion = 2;
     private const string DumpManifestFile = ".preview-manifest.json";
 
     private static bool IsUsableFile(string path)
@@ -215,9 +359,18 @@ internal sealed class ComponentPreviewRenderer : IDisposable
     {
         var sb = new StringBuilder();
         sb.Append("rev=").Append(DumpRenderRevision).Append('\n');
-        sb.Append("theme=").Append(Application.Current?.ActualThemeVariant).Append('\n');
+        sb.Append("theme=").Append(PreviewVariantKey()).Append('\n');
         sb.Append("accent=").Append(Config.ThemeColor.Value).Append('\n');
         sb.Append("lang=").Append(AppUtils.CurrentLanguageCode).Append('\n');
+        sb.Append("card=")
+            .Append(Config.ComponentCardOpacity.Value).Append('/')
+            .Append(Config.ComponentCardRadius.Value).Append('/')
+            .Append(Config.ComponentCardBorder.Value).Append('/')
+            .Append(Config.ComponentCardShadow.Value).Append('/')
+            .Append(Config.ComponentCardBlur.Value).Append('/')
+            .Append(Config.ComponentCardMaterial.Value).Append('/')
+            .Append(Config.GlassScrimMode.Value).Append('/')
+            .Append(Config.GlassScrimStrength.Value).Append('\n');
         sb.Append("id=").Append(definition.Id).Append('\n');
         sb.Append("name=").Append(definition.DisplayName).Append('\n');
         sb.Append("category=").Append(definition.Category).Append('\n');
@@ -234,16 +387,21 @@ internal sealed class ComponentPreviewRenderer : IDisposable
             .Append('\n');
         sb.Append("resize=").Append((int)definition.ResizeMode).Append('\n');
         sb.Append("config=").Append(definition.DefaultConfig?.GetRawText() ?? "").Append('\n');
-        using (PreviewSamples.Begin())
-        {
-            sb.Append("sample=").Append(PreviewSamples.ConfigFor(definition.Id)?.GetRawText() ?? "").Append('\n');
-        }
+        // 示例版本校验
+        sb.Append("sampleRev=").Append(PreviewSamples.Revision).Append('\n');
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
     }
 
     private sealed class DumpManifest
     {
         public int Version { get; set; } = DumpManifestVersion;
+        public Dictionary<string, DumpManifestVariant> Variants { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        // 输出指纹映射
+        public Dictionary<string, string> Published { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed class DumpManifestVariant
+    {
         public Dictionary<string, DumpManifestEntry> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -267,8 +425,15 @@ internal sealed class ComponentPreviewRenderer : IDisposable
                 return new DumpManifest();
             }
             // 统一忽略大小写
-            manifest.Entries = new Dictionary<string, DumpManifestEntry>(
-                manifest.Entries ?? new Dictionary<string, DumpManifestEntry>(), StringComparer.OrdinalIgnoreCase);
+            manifest.Variants = new Dictionary<string, DumpManifestVariant>(
+                manifest.Variants ?? new Dictionary<string, DumpManifestVariant>(), StringComparer.OrdinalIgnoreCase);
+            foreach (var variant in manifest.Variants.Values)
+            {
+                variant.Entries = new Dictionary<string, DumpManifestEntry>(
+                    variant.Entries ?? new Dictionary<string, DumpManifestEntry>(), StringComparer.OrdinalIgnoreCase);
+            }
+            manifest.Published = new Dictionary<string, string>(
+                manifest.Published ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
             return manifest;
         }
         catch (Exception e)

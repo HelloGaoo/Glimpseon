@@ -53,6 +53,15 @@ public sealed class CalendarDayCell : Control
 {
     // 归属卡片明暗 由宿主注入
     public Func<bool>? DarkProvider { get; set; }
+    private static readonly SolidColorBrush OutDark = new(Color.Parse("#555555"));
+    private static readonly SolidColorBrush OutLight = new(Color.FromArgb(60, 0, 0, 0));
+    private static readonly SolidColorBrush WeekendDark = new(Color.Parse("#9a9a9a"));
+    private static readonly SolidColorBrush WeekendLight = new(Color.FromArgb(140, 0, 0, 0));
+    private static readonly SolidColorBrush DayDark = new(Color.Parse("#e8e8e8"));
+    private static readonly SolidColorBrush DayLight = new(Color.Parse("#1a1a1a"));
+    private static readonly SolidColorBrush SubTodayBrush = new(Color.FromArgb(235, 255, 255, 255));
+    private static readonly SolidColorBrush SubDark = new(Color.Parse("#a8a8a8"));
+    private static readonly SolidColorBrush SubLight = new(Color.FromArgb(150, 0, 0, 0));
     private int _day;
     private string _sub = "";
     private bool _isCurrentMonth = true;
@@ -122,24 +131,22 @@ public sealed class CalendarDayCell : Control
         }
         else if (!_isCurrentMonth)
         {
-            dayBrush = new SolidColorBrush(dark ? Color.Parse("#555555") : Color.FromArgb(60, 0, 0, 0));
+            dayBrush = dark ? OutDark : OutLight;
         }
         else if (_isWeekend)
         {
-            dayBrush = new SolidColorBrush(dark ? Color.Parse("#9a9a9a") : Color.FromArgb(140, 0, 0, 0));
+            dayBrush = dark ? WeekendDark : WeekendLight;
         }
         else
         {
-            dayBrush = new SolidColorBrush(dark ? Color.Parse("#e8e8e8") : Color.Parse("#1a1a1a"));
+            dayBrush = dark ? DayDark : DayLight;
         }
         DrawCentered(context, _day.ToString(), daySize, FontWeight.Normal, dayBrush, dayRect);
 
         // 副文本(节日/节气/农历)
         if (hasSub)
         {
-            var subBrush = _isToday
-                ? (IBrush)new SolidColorBrush(Color.FromArgb(235, 255, 255, 255))
-                : new SolidColorBrush(dark ? Color.Parse("#a8a8a8") : Color.FromArgb(150, 0, 0, 0));
+            var subBrush = _isToday ? SubTodayBrush : dark ? SubDark : SubLight;
             DrawCentered(context, _sub, subSize, FontWeight.Medium, subBrush,
                 new Rect(0, h * 0.56, w, h * 0.40));
         }

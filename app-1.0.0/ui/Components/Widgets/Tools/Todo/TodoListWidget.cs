@@ -63,6 +63,9 @@ public sealed class TodoListWidget : WidgetCardBase
     private string? _dataFile;
     private bool _loaded;
     private bool _ready;
+    private bool _dirty;
+    private int _loadVersion;
+    private Task _saveChain = Task.CompletedTask;
 
     public TodoListWidget(ComponentDefinition definition) : base(definition)
     {
@@ -206,31 +209,70 @@ public sealed class TodoListWidget : WidgetCardBase
             return;
         }
         _dataFile = IOPath.Combine(Paths.DataUser, "todo", $"{ComponentId}.json");
+        _ = LoadAsync();
+    }
+
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        if (_saveTimer.IsEnabled)
+        {
+            _saveTimer.Stop();
+            Save();
+        }
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    // 后台读待办
+    private async Task LoadAsync()
+    {
+        var file = _dataFile;
+        if (file is null)
+        {
+            return;
+        }
+        var version = ++_loadVersion;
+        List<TodoItem>? items = null;
         try
         {
-            if (File.Exists(_dataFile)
-                && JsonNode.Parse(File.ReadAllText(_dataFile)) is JsonObject obj
-                && obj["items"] is JsonArray items)
+            if (File.Exists(file))
             {
-                foreach (var node in items.OfType<JsonObject>())
+                items = await Task.Run(() =>
                 {
-                    var text = node["text"]?.GetValue<string>() ?? "";
-                    if (text.Length == 0)
+                    var list = new List<TodoItem>();
+                    if (JsonNode.Parse(File.ReadAllText(file)) is JsonObject obj && obj["items"] is JsonArray arr)
                     {
-                        continue;
+                        foreach (var node in arr.OfType<JsonObject>())
+                        {
+                            var text = node["text"]?.GetValue<string>() ?? "";
+                            if (text.Length == 0)
+                            {
+                                continue;
+                            }
+                            list.Add(new TodoItem
+                            {
+                                Text = text,
+                                Done = node["done"]?.GetValue<bool>() == true,
+                            });
+                        }
                     }
-                    _items.Add(new TodoItem
-                    {
-                        Text = text,
-                        Done = node["done"]?.GetValue<bool>() == true,
-                    });
-                }
+                    return list;
+                });
             }
         }
         catch (Exception ex)
         {
             Log.Warning($"[Todo] 读取失败: {ex.Message}");
         }
+        if (version != _loadVersion || items is null || _items.Count > 0 || _dirty)
+        {
+            return;
+        }
+        if (VisualRoot is null)
+        {
+            _loaded = false;
+            return;
+        }
+        _items.AddRange(items);
         Rebuild();
     }
 
@@ -242,6 +284,7 @@ public sealed class TodoListWidget : WidgetCardBase
             return;
         }
         _items.Add(new TodoItem { Text = text });
+        _dirty = true;
         _input.Text = "";
         Rebuild();
         Save();
@@ -250,6 +293,7 @@ public sealed class TodoListWidget : WidgetCardBase
     private void Toggle(TodoItem item)
     {
         item.Done = !item.Done;
+        _dirty = true;
         Rebuild();
         ScheduleSave();
     }
@@ -257,6 +301,7 @@ public sealed class TodoListWidget : WidgetCardBase
     private void Remove(TodoItem item)
     {
         _items.Remove(item);
+        _dirty = true;
         Rebuild();
         Save();
     }
@@ -291,7 +336,7 @@ public sealed class TodoListWidget : WidgetCardBase
             BorderBrush = item.Done ? Brushes.Transparent : new SolidColorBrush(p.Text, 0.34),
             Background = item.Done ? CardAccent.Brush() : Brushes.Transparent,
             VerticalAlignment = VerticalAlignment.Center,
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Cursor = UiCursors.Hand,
         };
         if (item.Done)
         {
@@ -323,7 +368,7 @@ public sealed class TodoListWidget : WidgetCardBase
         remove.VerticalAlignment = VerticalAlignment.Center;
         remove.Foreground = CardInk.Faint(p);
         remove.Opacity = 0;
-        remove.Cursor = new Cursor(StandardCursorType.Hand);
+        remove.Cursor = UiCursors.Hand;
         remove.AddHandler(PointerPressedEvent, (_, e) => e.Handled = true, RoutingStrategies.Bubble);
         remove.PointerReleased += (_, e) =>
         {
@@ -370,6 +415,8 @@ public sealed class TodoListWidget : WidgetCardBase
         {
             return;
         }
+        _dirty = false;
+        var file = _dataFile;
         try
         {
             var items = new JsonArray();
@@ -381,12 +428,26 @@ public sealed class TodoListWidget : WidgetCardBase
                     ["done"] = item.Done,
                 });
             }
-            var dir = IOPath.GetDirectoryName(_dataFile);
+            var json = new JsonObject { ["items"] = items }.ToJsonString();
+            // 串行写盘
+            _saveChain = _saveChain.ContinueWith(_ => WriteFile(file, json), TaskScheduler.Default);
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[Todo] 保存失败: {e.Message}");
+        }
+    }
+
+    private static void WriteFile(string file, string json)
+    {
+        try
+        {
+            var dir = IOPath.GetDirectoryName(file);
             if (dir is not null)
             {
                 Directory.CreateDirectory(dir);
             }
-            File.WriteAllText(_dataFile, new JsonObject { ["items"] = items }.ToJsonString());
+            File.WriteAllText(file, json);
         }
         catch (Exception e)
         {

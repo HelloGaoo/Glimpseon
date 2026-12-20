@@ -102,6 +102,7 @@ public sealed class AiChatWidget : WidgetCardBase
         Content = FAIcons.IconGlyph("E724", 14),
     };
     private readonly List<ChatSession> _sessions = new();
+    private readonly bool _preview;
     private string _currentId = "";
     private string? _dataFile;
     private bool _busy;
@@ -125,6 +126,7 @@ public sealed class AiChatWidget : WidgetCardBase
 
     public AiChatWidget(ComponentDefinition definition, JsonElement? config) : base(definition)
     {
+        _preview = PreviewSamples.Active;
         ReadBgOverride(config);
 
         var title = new TextBlock
@@ -372,7 +374,7 @@ public sealed class AiChatWidget : WidgetCardBase
         StyleComposer();
         Card.Child = root;
         Content = Card;
-        if (PreviewSamples.Active)
+        if (_preview)
         {
             CreateSession();
             _history.Add(new ChatMsg("user", "帮我制定一份期末复习计划"));
@@ -386,26 +388,69 @@ public sealed class AiChatWidget : WidgetCardBase
     protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        if (_dataFile is null && !string.IsNullOrEmpty(ComponentId))
+        if (_loaded || _preview || string.IsNullOrEmpty(ComponentId))
         {
-            _dataFile = IOPath.Combine(Paths.DataUser, "aichat", $"{ComponentId}.json");
-            try
-            {
-                if (File.Exists(_dataFile) && JsonNode.Parse(File.ReadAllText(_dataFile)) is JsonNode root)
-                {
-                    LoadSessions(root);
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Warning($"[AIChat] 读取记录失败: {ex.Message}");
-            }
-            if (_sessions.Count == 0)
-            {
-                CreateSession();
-            }
-            Rebuild();
+            return;
         }
+        _dataFile ??= IOPath.Combine(Paths.DataUser, "aichat", $"{ComponentId}.json");
+        _loaded = true;
+        _ = LoadAsync();
+    }
+
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        StopLiveTimers();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private bool _loaded;
+    private int _loadVersion;
+    private Task _saveChain = Task.CompletedTask;
+
+    // 后台读会话
+    private async Task LoadAsync()
+    {
+        var file = _dataFile;
+        if (file is null)
+        {
+            return;
+        }
+        var version = ++_loadVersion;
+        JsonNode? root = null;
+        try
+        {
+            if (File.Exists(file))
+            {
+                root = await Task.Run(() => JsonNode.Parse(File.ReadAllText(file)));
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning($"[AIChat] 读取记录失败: {ex.Message}");
+        }
+        if (version != _loadVersion)
+        {
+            return;
+        }
+        if (VisualRoot is null)
+        {
+            // 重挂再读
+            _loaded = false;
+            return;
+        }
+        if (_sessions.Count > 0)
+        {
+            return;
+        }
+        if (root is not null)
+        {
+            LoadSessions(root);
+        }
+        if (_sessions.Count == 0)
+        {
+            CreateSession();
+        }
+        Rebuild();
     }
 
     // 会话档 兼容旧数组
@@ -934,18 +979,17 @@ public sealed class AiChatWidget : WidgetCardBase
 
     private void Save()
     {
+        if (_preview || _dataFile is null)
+        {
+            return;
+        }
         try
         {
-            if (_dataFile is null)
-            {
-                return;
-            }
             // 自动标题+时间戳
             var cur = Current;
             var first = cur.Msgs.FirstOrDefault(m => m.Role == "user");
             cur.Title = first is null ? "" : (first.Text.Length > 16 ? first.Text[..16] + "…" : first.Text);
             cur.Ts = DateTimeOffset.Now.ToUnixTimeMilliseconds();
-            Directory.CreateDirectory(IOPath.GetDirectoryName(_dataFile)!);
             var list = new JsonArray();
             foreach (var s in _sessions)
             {
@@ -956,7 +1000,25 @@ public sealed class AiChatWidget : WidgetCardBase
                 }
                 list.Add(new JsonObject { ["id"] = s.Id, ["title"] = s.Title, ["ts"] = s.Ts, ["msgs"] = msgs });
             }
-            File.WriteAllText(_dataFile, new JsonObject { ["current"] = _currentId, ["sessions"] = list }.ToJsonString());
+            var file = _dataFile;
+            var json = new JsonObject { ["current"] = _currentId, ["sessions"] = list }.ToJsonString();
+            // 串行写盘
+            _saveChain = _saveChain.ContinueWith(_ =>
+            {
+                try
+                {
+                    var dir = IOPath.GetDirectoryName(file);
+                    if (dir is not null)
+                    {
+                        Directory.CreateDirectory(dir);
+                    }
+                    File.WriteAllText(file, json);
+                }
+                catch (Exception e)
+                {
+                    Log.Warning($"[AIChat] 保存记录失败: {e.Message}");
+                }
+            }, TaskScheduler.Default);
         }
         catch (Exception e)
         {

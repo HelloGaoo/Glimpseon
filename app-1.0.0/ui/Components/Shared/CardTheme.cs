@@ -53,31 +53,52 @@ namespace Glimpseon.UI;
 /// <summary>公告/作业板共用主题对 逐值取自模板 ThemePairs</summary>
 internal static class CardTheme
 {
+    private static readonly Color DarkInk = NativeTheme.Rgba(255, 255, 255, 0.95);
+    private static readonly Color DarkSub = NativeTheme.Rgba(255, 255, 255, 0.62);
+    private static readonly Color DarkLine = NativeTheme.Rgba(255, 255, 255, 0.10);
+    private static readonly Color DarkHover = NativeTheme.Rgba(255, 255, 255, 0.06);
+    private static readonly Color DarkChip = NativeTheme.Rgba(255, 255, 255, 0.08);
+    private static readonly Color DarkBar = NativeTheme.Rgba(255, 255, 255, 0.14);
+    private static readonly Color DarkEmpty = NativeTheme.Rgba(255, 255, 255, 0.40);
+    private static readonly Color DarkCard = NativeTheme.Rgba(255, 255, 255, 0.055);
+    private static readonly Color DarkCardLine = NativeTheme.Rgba(255, 255, 255, 0.09);
+    private static readonly Color DarkDotBd = NativeTheme.Rgba(255, 255, 255, 0.35);
+    private static readonly Color LightInk = NativeTheme.Rgba(0, 0, 0, 0.89);
+    private static readonly Color LightSub = NativeTheme.Rgba(0, 0, 0, 0.62);
+    private static readonly Color LightLine = NativeTheme.Rgba(0, 0, 0, 0.08);
+    private static readonly Color LightHover = NativeTheme.Rgba(0, 0, 0, 0.045);
+    private static readonly Color LightChip = NativeTheme.Rgba(0, 0, 0, 0.05);
+    private static readonly Color LightBar = NativeTheme.Rgba(0, 0, 0, 0.12);
+    private static readonly Color LightEmpty = NativeTheme.Rgba(0, 0, 0, 0.45);
+    private static readonly Color LightCard = NativeTheme.Rgba(255, 255, 255, 0.55);
+    private static readonly Color LightCardLine = NativeTheme.Rgba(0, 0, 0, 0.06);
+    private static readonly Color LightDotBd = NativeTheme.Rgba(0, 0, 0, 0.28);
+
     public static Color T(string key, bool dark) => dark ? key switch
     {
-        "ink" => NativeTheme.Rgba(255, 255, 255, 0.95),
-        "sub" => NativeTheme.Rgba(255, 255, 255, 0.62),
-        "line" => NativeTheme.Rgba(255, 255, 255, 0.10),
-        "hover" => NativeTheme.Rgba(255, 255, 255, 0.06),
-        "chip" => NativeTheme.Rgba(255, 255, 255, 0.08),
-        "bar" => NativeTheme.Rgba(255, 255, 255, 0.14),
-        "empty" => NativeTheme.Rgba(255, 255, 255, 0.40),
-        "card" => NativeTheme.Rgba(255, 255, 255, 0.055),
-        "cardline" => NativeTheme.Rgba(255, 255, 255, 0.09),
-        "dotbd" => NativeTheme.Rgba(255, 255, 255, 0.35),
+        "ink" => DarkInk,
+        "sub" => DarkSub,
+        "line" => DarkLine,
+        "hover" => DarkHover,
+        "chip" => DarkChip,
+        "bar" => DarkBar,
+        "empty" => DarkEmpty,
+        "card" => DarkCard,
+        "cardline" => DarkCardLine,
+        "dotbd" => DarkDotBd,
         _ => Colors.White,
     } : key switch
     {
-        "ink" => NativeTheme.Rgba(0, 0, 0, 0.89),
-        "sub" => NativeTheme.Rgba(0, 0, 0, 0.62),
-        "line" => NativeTheme.Rgba(0, 0, 0, 0.08),
-        "hover" => NativeTheme.Rgba(0, 0, 0, 0.045),
-        "chip" => NativeTheme.Rgba(0, 0, 0, 0.05),
-        "bar" => NativeTheme.Rgba(0, 0, 0, 0.12),
-        "empty" => NativeTheme.Rgba(0, 0, 0, 0.45),
-        "card" => NativeTheme.Rgba(255, 255, 255, 0.55),
-        "cardline" => NativeTheme.Rgba(0, 0, 0, 0.06),
-        "dotbd" => NativeTheme.Rgba(0, 0, 0, 0.28),
+        "ink" => LightInk,
+        "sub" => LightSub,
+        "line" => LightLine,
+        "hover" => LightHover,
+        "chip" => LightChip,
+        "bar" => LightBar,
+        "empty" => LightEmpty,
+        "card" => LightCard,
+        "cardline" => LightCardLine,
+        "dotbd" => LightDotBd,
         _ => Colors.Black,
     };
 
@@ -98,7 +119,7 @@ internal static class CardTheme
             Child = label,
             Padding = new Thickness(10, 3, 10, 3),
             CornerRadius = new CornerRadius(WidgetSpace.RadiusInner),
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Cursor = UiCursors.Hand,
             VerticalAlignment = VerticalAlignment.Center,
         };
         var hot = false;
@@ -123,7 +144,7 @@ internal static class CardTheme
             Width = size,
             Height = size,
             CornerRadius = new CornerRadius(6),
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Cursor = UiCursors.Hand,
             Child = new TextBlock
             {
                 Text = glyph,

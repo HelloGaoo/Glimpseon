@@ -98,6 +98,10 @@ public sealed class NativeTimetableTimelineWidget : WidgetCardBase
         Content = Card;
         ActualThemeVariantChanged += (_, _) =>
         {
+            if (!ShouldApplyThemeChange())
+            {
+                return;
+            }
             _emptyView.Apply(WidgetSurfacePalette.Resolve(CardIsDark));
             _canvas.InvalidateVisual();
         };

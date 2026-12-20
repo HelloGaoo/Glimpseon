@@ -34,17 +34,19 @@ namespace Glimpseon.UI;
 public partial class MainWindow : GlimpseonWindow
 {
     public HomeView HomeView { get; private set; } = null!;
-    public WallpaperView WallpaperView { get; private set; } = null!;
-    public AutomationView AutomationView { get; private set; } = null!;
-    public DownloadView DownloadView { get; private set; } = null!;
-    public AboutView AboutView { get; private set; } = null!;
-    public DebugView DebugView { get; private set; } = null!;
+    public WallpaperView? WallpaperView { get; private set; }
+    public AutomationView? AutomationView { get; private set; }
+    public DownloadView? DownloadView { get; private set; }
+    public AboutView? AboutView { get; private set; }
+    public DebugView? DebugView { get; private set; }
+    public string CurrentPage { get; private set; } = "home";
 
     private TrayIcon? _trayIcon;
     private FAFrame? _navFrame;
+    private SettingsWindow? _settingsWindow;
+    private ScheduleWindow? _scheduleWindow;
     private DispatcherTimer? _idleTimer;
     private DispatcherTimer? _ntpTimer;
-    private DispatcherTimer? _themeCheckTimer;
     private DispatcherTimer? _restartDebounce;
     private bool _restartPrompting;
     private bool _hasTriggeredAutoOpen;
@@ -53,35 +55,52 @@ public partial class MainWindow : GlimpseonWindow
     public MainWindow()
     {
         InitializeComponent();
+    }
+
+    // 分阶段初始化
+    public async Task InitializeAsync(Func<string, int, int, Task>? progress = null)
+    {
+        await ReportProgressAsync(progress, "shell", 0, 1);
         Title = Constants.AppName;
         LoadWindowIcon();
-
         InitTranslation();
+        await ReportProgressAsync(progress, "shell", 1, 1);
+
+        await ReportProgressAsync(progress, "navigation", 0, 1);
         InitNavigation();
+        await ReportProgressAsync(progress, "navigation", 1, 1);
 
         Nav.SelectedItem = NavItemHome;
 
-        InitTray();
+        await HomeView.InitializeContentAsync(progress);
+
+        await ReportProgressAsync(progress, "timers", 0, 1);
+        // 延后初始化托盘
         InitIdleDetection();
         InitTimeSync();
         InitThemeMonitor();
+        await ReportProgressAsync(progress, "timers", 1, 1);
 
         Config.DebugMode.ValueChanged += OnDebugModeChanged;
         NavItemDebug.IsVisible = Config.DebugMode.Value;
 
+        await ReportProgressAsync(progress, "settings", 0, 1);
         InitSettingsWatch();
+        await ReportProgressAsync(progress, "settings", 1, 1);
 
         Log.Info("主窗口就绪");
     }
+
+    private static Task ReportProgressAsync(Func<string, int, int, Task>? progress, string stage, int current, int total) =>
+        progress is null ? Task.CompletedTask : progress(stage, current, total);
 
     private void LoadWindowIcon()
     {
         try
         {
-            var iconPath = Paths.GetResourcePath(Constants.AppIcon);
-            if (File.Exists(iconPath))
+            var bitmap = AppIconCache.GetBitmap();
+            if (bitmap is not null)
             {
-                var bitmap = new Bitmap(iconPath);
                 Icon = bitmap;
                 WindowIcon.Source = bitmap;
             }
@@ -112,33 +131,39 @@ public partial class MainWindow : GlimpseonWindow
     private void InitNavigation()
     {
         HomeView = new HomeView(this);
-        WallpaperView = new WallpaperView(this);
-        AutomationView = new AutomationView();
-        DownloadView = new DownloadView();
-        AboutView = new AboutView();
-        DebugView = new DebugView();
 
         _navFrame = new FAFrame { IsNavigationStackEnabled = false, NavigationPageFactory = PassThroughNavigationPageFactory.Instance };
         _navFrame.NavigationFailed += (_, e) =>
             Log.Error($"[导航] NavigateFailed 目标={e.SourcePageType?.Name} 异常={e.Exception.GetType().Name}: {e.Exception.Message}\n{e.Exception.StackTrace}");
         Nav.Content = _navFrame;
-        _navFrame.Loaded += (_, _) => _navFrame.NavigateFromObject(HomeView, new FAFrameNavigationOptions());
+        _navFrame.Loaded += (_, _) =>
+        {
+            var navWatch = System.Diagnostics.Stopwatch.StartNew();
+            var ok = _navFrame.NavigateFromObject(HomeView, new FAFrameNavigationOptions());
+            GlimpseonMain.JankLog($"[JANK] NavFrame first navigate {navWatch.ElapsedMilliseconds}ms ok={ok} t={GlimpseonMain.JankNow}");
+        };
     }
 
+    // 页面懒创建
     private Control PageFor(string tag) => tag switch
     {
-        "wallpaper" => WallpaperView,
-        "automation" => AutomationView,
-        "download" => DownloadView,
-        "about" => AboutView,
-        "debug" => DebugView,
+        "wallpaper" => WallpaperView ??= new WallpaperView(this),
+        "automation" => AutomationView ??= new AutomationView(),
+        "download" => DownloadView ??= new DownloadView(),
+        "about" => AboutView ??= new AboutView(),
+        "debug" => DebugView ??= new DebugView(),
         _ => HomeView,
     };
+
+    public AboutView EnsureAboutView() => AboutView ??= new AboutView();
+
+    public DebugView EnsureDebugView() => DebugView ??= new DebugView();
 
     private void OnNavSelectionChanged(object? sender, FANavigationViewSelectionChangedEventArgs e)
     {
         if (e.SelectedItem is FluentAvalonia.UI.Controls.FANavigationViewItem item && item.Tag is string tag && _navFrame is { IsLoaded: true })
         {
+            CurrentPage = tag;
             if (tag == "timetable")
             {
                 Dispatcher.UIThread.Post(() =>
@@ -153,7 +178,9 @@ public partial class MainWindow : GlimpseonWindow
                 });
                 return;
             }
+            var pageWatch = System.Diagnostics.Stopwatch.StartNew();
             var page = PageFor(tag);
+            GlimpseonMain.JankLog($"[JANK] PageFor({tag}) {pageWatch.ElapsedMilliseconds}ms");
             if (ReferenceEquals(_navFrame.Content, page))
             {
                 Log.Debug($"[导航] {tag} 已是当前页 跳过");
@@ -164,9 +191,11 @@ public partial class MainWindow : GlimpseonWindow
             // 若在事件内同步拆旧页(关于页 markdown 子树巨大)会卡死渲染导致画面滞留
             Dispatcher.UIThread.Post(() =>
             {
+                var navWatch = System.Diagnostics.Stopwatch.StartNew();
                 try
                 {
                     var ok = _navFrame.NavigateFromObject(page, new FAFrameNavigationOptions());
+                    GlimpseonMain.JankLog($"[JANK] Navigate({tag}) {navWatch.ElapsedMilliseconds}ms ok={ok}");
                     Log.Debug($"[导航] NavigateFromObject({tag}) -> {ok}");
                 }
                 catch (Exception ex)
@@ -187,6 +216,35 @@ public partial class MainWindow : GlimpseonWindow
         Nav.SelectedItem = NavItemHome;
     }
 
+    // 性能脚本导航
+    internal void NavigateForPerf(string tag)
+    {
+        Nav.SelectedItem = tag switch
+        {
+            "wallpaper" => NavItemWallpaper,
+            "automation" => NavItemAutomation,
+            "download" => NavItemDownload,
+            "about" => NavItemAbout,
+            "debug" => NavItemDebug,
+            _ => NavItemHome,
+        };
+    }
+
+    // 须已挂树
+    internal bool IsPageShownForPerf(string tag) => CurrentPage == tag
+        && _navFrame?.Content is Control content
+        && content.GetVisualParent() is not null
+        && tag switch
+    {
+        "home" => content is HomeView,
+        "wallpaper" => content is WallpaperView,
+        "automation" => content is AutomationView,
+        "download" => content is DownloadView,
+        "about" => content is AboutView,
+        "debug" => content is DebugView,
+        _ => false,
+    };
+
     // --navtest 导航自测 验证关于页切出后页面不刷新问题
     public async Task RunNavTestAsync()
     {
@@ -195,7 +253,7 @@ public partial class MainWindow : GlimpseonWindow
             Avalonia.Controls.Presenters.ContentPresenter? Presenter() => _navFrame!
                 .GetVisualDescendants()
                 .OfType<Avalonia.Controls.Presenters.ContentPresenter>()
-                .FirstOrDefault(p => p.Name == "ContentPresenter");
+                .FirstOrDefault();
 
             void Dump(string step, long ms)
             {
@@ -311,11 +369,16 @@ public partial class MainWindow : GlimpseonWindow
 
     // 托盘
 
+    public void InitTrayAfterShow()
+    {
+        Dispatcher.UIThread.Post(InitTray, DispatcherPriority.Background);
+    }
+
     private void InitTray()
     {
+        var trayWatch = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            var iconPath = Paths.GetResourcePath(Constants.AppIcon);
             var menu = new NativeMenu();
 
             var showItem = new NativeMenuItem { Header = AppUtils.Tr("tray.show_window") };
@@ -332,9 +395,10 @@ public partial class MainWindow : GlimpseonWindow
                 Menu = menu,
                 IsVisible = true,
             };
-            if (File.Exists(iconPath))
+            var iconBitmap = AppIconCache.GetBitmap();
+            if (iconBitmap is not null)
             {
-                _trayIcon.Icon = new WindowIcon(new Bitmap(iconPath));
+                _trayIcon.Icon = new WindowIcon(iconBitmap);
             }
             _trayIcon.Clicked += (_, _) =>
             {
@@ -350,6 +414,7 @@ public partial class MainWindow : GlimpseonWindow
             };
             TrayIcon.SetIcons(Avalonia.Application.Current!, new TrayIcons { _trayIcon });
             Log.Debug("系统托盘就绪");
+            GlimpseonMain.JankLog($"[JANK] InitTray {trayWatch.ElapsedMilliseconds}ms");
         }
         catch (Exception e)
         {
@@ -378,6 +443,7 @@ public partial class MainWindow : GlimpseonWindow
         _exiting = true;
         Log.Info("[托盘] 菜单动作: 退出应用");
         HomeView.SaveComponentPositions();
+        DebugWindow.CloseIfOpen();
         CrashHandler.MarkExit("exit");
         _trayIcon?.Dispose();
         AppUtils.ReleaseSingleInstance();
@@ -526,24 +592,9 @@ public partial class MainWindow : GlimpseonWindow
 
     private void InitThemeMonitor()
     {
-        _themeCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        _themeCheckTimer.Tick += CheckSystemTheme;
-        if (Config.ThemeMode.Value == ThemeMode.Auto)
-        {
-            _themeCheckTimer.Start();
-            Log.Debug("主题检测定时器启动 跟随系统");
-        }
         Config.ThemeMode.ValueChanged += mode =>
         {
-            if (mode == ThemeMode.Auto)
-            {
-                _themeCheckTimer?.Start();
-            }
-            else
-            {
-                _themeCheckTimer?.Stop();
-                ApplyThemeVariant(mode);
-            }
+            ApplyThemeVariant(mode);
         };
         ApplyThemeVariant(Config.ThemeMode.Value);
     }
@@ -562,25 +613,13 @@ public partial class MainWindow : GlimpseonWindow
         };
     }
 
-    private void CheckSystemTheme(object? sender, EventArgs e)
-    {
-        if (Config.ThemeMode.Value == ThemeMode.Auto)
-        {
-            OnThemeChanged();
-        }
-    }
-
-    private void OnThemeChanged()
-    {
-        // 页面主题刷新入口
-    }
-
     private void OnDebugModeChanged(bool value)
     {
         Log.Debug($"调试模式变更: {value}");
         NavItemDebug.IsVisible = value;
         if (!value)
         {
+            DebugWindow.CloseIfOpen();
             SwitchToHome();
         }
     }
@@ -622,6 +661,7 @@ public partial class MainWindow : GlimpseonWindow
             if (Native.IsSystemShuttingDown())
             {
                 Log.Info("[closeEvent] 系统关机 放行关闭");
+                DebugWindow.CloseIfOpen();
                 CrashHandler.MarkExit("shutdown");
                 AppUtils.ReleaseSingleInstance();
                 base.OnClosing(e);
@@ -638,29 +678,98 @@ public partial class MainWindow : GlimpseonWindow
         }
 
         Log.Info("[closeEvent] closeAction=close 退出应用");
+        DebugWindow.CloseIfOpen();
         CrashHandler.MarkExit("close");
         AppUtils.ReleaseSingleInstance();
         base.OnClosing(e);
     }
 
-    public SettingsWindow OpenSettingsWindow()
+    public SettingsWindow OpenSettingsWindow(bool warm = true)
     {
+        if (_settingsWindow is { } current)
+        {
+            WindowWarmShow.ActivateOrShow(current, this);
+            return current;
+        }
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         var settings = new SettingsWindow();
-        settings.Show(this);
+        _settingsWindow = settings;
+        WindowWarmShow.Track(settings);
+        settings.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_settingsWindow, settings))
+            {
+                _settingsWindow = null;
+            }
+        };
+        GlimpseonMain.JankLog($"[JANK] SettingsWindow ctor {watch.ElapsedMilliseconds}ms");
+        watch.Restart();
+        if (warm)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(_settingsWindow, settings) && !WindowWarmShow.IsClosed(settings))
+                {
+                    _ = WindowWarmShow.ShowCenteredAsync(settings, this);
+                }
+            }, DispatcherPriority.Background);
+        }
+        else
+        {
+            try
+            {
+                settings.Show(this);
+                WindowWarmShow.MarkRevealed(settings);
+                GlimpseonMain.JankLog($"[JANK] SettingsWindow Show {watch.ElapsedMilliseconds}ms");
+            }
+            catch (Exception e)
+            {
+                if (ReferenceEquals(_settingsWindow, settings))
+                {
+                    _settingsWindow = null;
+                }
+                Log.Warning($"[窗口] 设置窗口显示失败: {e.Message}");
+                throw;
+            }
+        }
         return settings;
     }
 
-    public void OpenScheduleWindow()
+    public ScheduleWindow? OpenScheduleWindow()
     {
+        if (_scheduleWindow is { } current)
+        {
+            WindowWarmShow.ActivateOrShow(current, this);
+            return current;
+        }
+        ScheduleWindow? schedule = null;
         try
         {
-            var schedule = new ScheduleWindow();
-            schedule.Show(this);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            schedule = new ScheduleWindow();
+            _scheduleWindow = schedule;
+            WindowWarmShow.Track(schedule);
+            schedule.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_scheduleWindow, schedule))
+                {
+                    _scheduleWindow = null;
+                }
+            };
+            GlimpseonMain.JankLog($"[JANK] ScheduleWindow ctor {watch.ElapsedMilliseconds}ms");
+            watch.Restart();
+            _ = WindowWarmShow.ShowCenteredAsync(schedule, this);
             Log.Info("[导航] 已打开课程表窗口");
+            return schedule;
         }
         catch (Exception e)
         {
+            if (schedule is not null && ReferenceEquals(_scheduleWindow, schedule))
+            {
+                _scheduleWindow = null;
+            }
             Log.Error($"[导航] 课程表窗口打开失败: {e.GetType().Name}: {e.Message}\n{e.StackTrace}");
+            return null;
         }
     }
 }

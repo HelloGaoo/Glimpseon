@@ -72,6 +72,12 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
     private bool _clearArmed;
     private readonly DispatcherTimer _clearTimer;
     private bool _suppressExternal;
+    private bool _loadedOnce;
+    private bool _externalQueued;
+    private int _loadVersion;
+    private bool _hasRendered;
+    private bool _renderedDark;
+    private Color _renderedAccent;
 
     public NativeAnnouncementWidget(ComponentDefinition definition) : base(definition)
     {
@@ -85,11 +91,82 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
         };
 
         BuildLayout();
-        _items = Announcements.Load();
-        ActualThemeVariantChanged += (_, _) => Render();
-        Announcements.Changed += OnExternalChanged;
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            if (ShouldApplyThemeChange())
+            {
+                Render();
+            }
+        };
+        if (PreviewSamples.Active)
+        {
+            _items = Announcements.Load();
+            _lastSerialized = SerializeItems(_items);
+            _loadedOnce = true;
+        }
         Render();
         Log.Debug($"[AN] 公告栏组件初始化(原生) id={ComponentId}");
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        Announcements.Changed -= OnExternalChanged;
+        Announcements.Changed += OnExternalChanged;
+        if (!_loadedOnce)
+        {
+            _loadedOnce = true;
+            _ = ReloadAsync(renderWhenSame: true);
+        }
+        if (!_hasRendered || _renderedDark != IsDarkNow || _renderedAccent != NativeTheme.Accent())
+        {
+            Render();
+        }
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        Announcements.Changed -= OnExternalChanged;
+        _clearTimer.Stop();
+        _externalQueued = false;
+        _loadedOnce = false;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private static string SerializeItems(IEnumerable<Announcement> items) =>
+        System.Text.Json.JsonSerializer.Serialize(items.Select(a => new { text = a.Text, created = a.Created }));
+
+    // 后台读公告
+    private async Task ReloadAsync(bool renderWhenSame)
+    {
+        var version = ++_loadVersion;
+        List<Announcement> items;
+        try
+        {
+            items = await Task.Run(Announcements.Load);
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[AN] 读取失败: {e.Message}");
+            return;
+        }
+        if (version != _loadVersion)
+        {
+            return;
+        }
+        if (VisualRoot is null)
+        {
+            _loadedOnce = false;
+            return;
+        }
+        var json = SerializeItems(items);
+        if (!renderWhenSame && json == _lastSerialized)
+        {
+            return;
+        }
+        _items = items;
+        _lastSerialized = json;
+        Render();
     }
 
     private bool IsDarkNow => CardIsDark;
@@ -168,64 +245,47 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
     private static string NowStr() => DateTime.Now.ToString("yyyy-MM-dd HH:mm");
 
     // 原版 fmtTime: 当年 MM-DD HH:mm 跨年完整
+    private static bool TryParseCreated(string? created, out DateTime time) =>
+        DateTime.TryParseExact(created, "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out time);
+
     private static string FmtTime(string? created)
     {
         if (string.IsNullOrEmpty(created))
         {
             return "";
         }
-        var m = System.Text.RegularExpressions.Regex.Match(created, @"^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$");
-        if (!m.Success)
+        if (!TryParseCreated(created, out var time))
         {
             return created;
         }
-        var now = DateTime.Now;
-        var hm = m.Groups[4].Value + ":" + m.Groups[5].Value;
-        if (m.Groups[1].Value != now.Year.ToString())
-        {
-            return $"{m.Groups[1].Value}-{m.Groups[2].Value}-{m.Groups[3].Value} {hm}";
-        }
-        return $"{m.Groups[2].Value}-{m.Groups[3].Value} {hm}";
+        return time.Year != DateTime.Now.Year
+            ? time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+            : time.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
     }
 
     // 原版 isFresh: 24h 内
-    private static bool IsFresh(string? created)
-    {
-        var m = System.Text.RegularExpressions.Regex.Match(created ?? "", @"^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$");
-        if (!m.Success)
-        {
-            return false;
-        }
-        var d = new DateTime(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value),
-            int.Parse(m.Groups[3].Value), int.Parse(m.Groups[4].Value), int.Parse(m.Groups[5].Value), 0);
-        return DateTime.Now - d < TimeSpan.FromHours(24);
-    }
+    private static bool IsFresh(string? created) =>
+        TryParseCreated(created, out var time) && DateTime.Now - time < TimeSpan.FromHours(24);
 
     private void Commit()
     {
         _suppressExternal = true;
-        _lastSerialized = System.Text.Json.JsonSerializer.Serialize(
-            _items.Select(a => new { text = a.Text, created = a.Created }));
+        _lastSerialized = SerializeItems(_items);
         Announcements.Save(_items);
         _suppressExternal = false;
     }
 
     private void OnExternalChanged()
     {
-        if (_suppressExternal)
+        if (_suppressExternal || _externalQueued)
         {
             return;
         }
-        Dispatcher.UIThread.Post(() =>
+        _externalQueued = true;
+        Dispatcher.UIThread.Post(async () =>
         {
-            var json = System.Text.Json.JsonSerializer.Serialize(
-                Announcements.Load().Select(a => new { text = a.Text, created = a.Created }));
-            if (json == _lastSerialized)
-            {
-                return;
-            }
-            _items = Announcements.Load();
-            Render();
+            _externalQueued = false;
+            await ReloadAsync(renderWhenSame: false);
         });
     }
 
@@ -382,17 +442,23 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
     {
         var dark = IsDarkNow;
         var accent = NativeTheme.Accent();
-        var accent22 = Color.FromArgb(33, accent.R, accent.G, accent.B);
-        _title.Foreground = new SolidColorBrush(CardTheme.T("ink", dark));
-        _countChip.Foreground = new SolidColorBrush(CardTheme.T("sub", dark));
-        _countBorder.Background = new SolidColorBrush(CardTheme.T("chip", dark));
+        // 复用画刷
+        var inkBrush = new SolidColorBrush(CardTheme.T("ink", dark));
+        var subBrush = new SolidColorBrush(CardTheme.T("sub", dark));
+        var chipBrush = new SolidColorBrush(CardTheme.T("chip", dark));
+        var lineBrush = new SolidColorBrush(CardTheme.T("line", dark));
+        var accentBrush = new SolidColorBrush(accent);
+        var accent22Brush = new SolidColorBrush(Color.FromArgb(33, accent.R, accent.G, accent.B));
+        _title.Foreground = inkBrush;
+        _countChip.Foreground = subBrush;
+        _countBorder.Background = chipBrush;
         _countChip.Text = _items.Count > 0 ? _items.Count.ToString() : "";
         _countBorder.IsVisible = _items.Count > 0;
         StyleAddBtn();
         if (!_clearArmed)
         {
-            _clearBtn.Background = new SolidColorBrush(CardTheme.T("chip", dark));
-            _clearText.Foreground = new SolidColorBrush(CardTheme.T("sub", dark));
+            _clearBtn.Background = chipBrush;
+            _clearText.Foreground = subBrush;
         }
         _clearBtn.IsVisible = _items.Count > 0;
         _emptyView.Apply(WidgetSurfacePalette.Resolve(dark));
@@ -413,9 +479,9 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
                 TextWrapping = TextWrapping.Wrap,
                 MaxHeight = WidgetType.LineHeight(WidgetType.Body) * 3,
                 ClipToBounds = true,
-                Cursor = new Cursor(StandardCursorType.Hand),
+                Cursor = UiCursors.Hand,
+                Foreground = inkBrush,
             };
-            text.Foreground = new SolidColorBrush(CardTheme.T("ink", dark));
             var textHost = new Border { Child = text };
             text.DoubleTapped += (_, _) => StartEdit(idx, textHost);
 
@@ -424,8 +490,8 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
                 Text = FmtTime(it.Created),
                 FontSize = WidgetType.Label,
                 VerticalAlignment = VerticalAlignment.Center,
+                Foreground = subBrush,
             };
-            time.Foreground = new SolidColorBrush(CardTheme.T("sub", dark));
 
             var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = WidgetSpace.Gap, Margin = new Thickness(0, WidgetSpace.GapXs, 0, 0) };
             meta.Children.Add(time);
@@ -433,7 +499,7 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
             {
                 meta.Children.Add(new Border
                 {
-                    Background = new SolidColorBrush(accent22),
+                    Background = accent22Brush,
                     CornerRadius = new CornerRadius(8),
                     Padding = new Thickness(8, 0),
                     VerticalAlignment = VerticalAlignment.Center,
@@ -442,7 +508,7 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
                         Text = AppUtils.Tr("announcement.new"),
                         FontSize = WidgetType.Micro,
                         FontWeight = WidgetWeight.Title,
-                        Foreground = new SolidColorBrush(accent),
+                        Foreground = accentBrush,
                     },
                 });
             }
@@ -471,7 +537,7 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
                 Width = 6,
                 Height = 6,
                 CornerRadius = new CornerRadius(3),
-                Background = new SolidColorBrush(accent),
+                Background = accentBrush,
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, WidgetSpace.Gap, 0, 0),
             };
@@ -487,7 +553,7 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
             var itemBorder = new Border
             {
                 Background = Brushes.Transparent,
-                BorderBrush = fresh ? CardAccent.Brush() : new SolidColorBrush(CardTheme.T("line", dark)),
+                BorderBrush = fresh ? accentBrush : lineBrush,
                 BorderThickness = fresh ? new Thickness(2, 0, 0, 0) : new Thickness(0, 0, 0, 1),
                 CornerRadius = new CornerRadius(0),
                 Padding = new Thickness(fresh ? WidgetSpace.Gap : 0, WidgetSpace.Gap, 0, WidgetSpace.Gap),
@@ -498,6 +564,8 @@ public sealed class NativeAnnouncementWidget : WidgetCardBase
             itemBorder.PointerExited += (_, _) => btns.Opacity = 0;
             _list.Children.Add(itemBorder);
         }
-        InvalidateVisual();
+        _renderedDark = dark;
+        _renderedAccent = accent;
+        _hasRendered = true;
     }
 }

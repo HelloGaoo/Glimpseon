@@ -67,18 +67,7 @@ public static class NativeTheme
     public static IBrush Brush(Color c) => new SolidColorBrush(c);
 
     // 原版 accent 缺省 #30c361
-    public static Color Accent()
-    {
-        try
-        {
-            return Color.Parse(Config.ThemeColor.Value);
-        }
-        catch (Exception e)
-        {
-            Log.Debug($"[Native] 主题色解析失败 用默认绿: {e.Message}");
-            return Color.Parse("#30c361");
-        }
-    }
+    public static Color Accent() => Common.ParseAccentColor(Config.ThemeColor.Value);
 
     // 等宽间距日期 "2026.10.03"(原版 replace("-","."))
     public static string DotDate(string iso) => iso.Replace("-", ".");

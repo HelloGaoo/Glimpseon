@@ -18,6 +18,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia.Controls;
+using Avalonia.Threading;
 using Glimpseon.Core;
 using System.IO;
 
@@ -39,7 +40,7 @@ public sealed class ComponentManager
 
     private PageManager? PageManager => _home.PageManager;
 
-    public void LoadComponents()
+    public async Task LoadComponentsAsync(Func<int, int, Task>? progress = null)
     {
         var pm = PageManager;
         if (pm is null)
@@ -47,8 +48,8 @@ public sealed class ComponentManager
             Log.Warning("[ComponentManager] PageManager 未初始化");
             return;
         }
-        var total = 0;
-        // 存档条目数
+        // 条目解析
+        var entries = new List<(int PageIndex, ComponentData Data)>();
         var rawCount = 0;
         for (var pageIndex = 0; pageIndex < pm.Count; pageIndex++)
         {
@@ -59,22 +60,20 @@ public sealed class ComponentManager
             }
             foreach (var compElement in meta.Components)
             {
-                if (total >= MaxComponents)
-                {
-                    break;
-                }
                 try
                 {
-                    var obj = compElement.ValueKind == JsonValueKind.Object ? compElement : default;
-                    var id = obj.ValueKind != default && obj.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
-                    var type = obj.ValueKind != default && obj.TryGetProperty("type", out var typeEl) ? typeEl.GetString() : null;
-                    var style = obj.ValueKind != default && obj.TryGetProperty("style", out var styleEl) ? styleEl.GetString() : null;
-                    // style 可为空
+                    if (compElement.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+                    var obj = compElement;
+                    var id = obj.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+                    var type = obj.TryGetProperty("type", out var typeEl) ? typeEl.GetString() : null;
+                    var style = obj.TryGetProperty("style", out var styleEl) ? styleEl.GetString() : null;
                     if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(type))
                     {
                         continue;
                     }
-                    rawCount++;
                     var data = new ComponentData
                     {
                         Id = id!,
@@ -86,25 +85,56 @@ public sealed class ComponentManager
                         Width = obj.TryGetProperty("size", out var size) && size.TryGetProperty("w", out var w) ? w.GetDouble() : 220,
                         Height = obj.TryGetProperty("size", out var size2) && size2.TryGetProperty("h", out var h) ? h.GetDouble() : 220,
                         Scale = obj.TryGetProperty("scale", out var scale) ? scale.GetDouble() : 100,
-                        Enabled = obj.TryGetProperty("enabled", out var en) ? (!en.ValueKind.Equals(JsonValueKind.False)) : true,
+                        Enabled = obj.TryGetProperty("enabled", out var en) ? en.ValueKind != JsonValueKind.False : true,
                         Config = obj.TryGetProperty("config", out var cfg) ? cfg.Clone() : null,
                     };
-                    var instance = CreateWidget(data);
-                    if (instance is null)
-                    {
-                        continue;
-                    }
-                    instance.IsVisible = false;
-                    Components[id!] = instance;
-                    _componentData[id!] = data;
-                    total++;
-                    Log.Info($"加载组件: {id} ({type}/{style}) page={pageIndex}");
+                    entries.Add((pageIndex, data));
                 }
                 catch (Exception e)
                 {
                     Log.Error($"创建组件失败: {e}");
                 }
             }
+        }
+
+        var totalEntries = entries.Count;
+        if (progress is not null)
+        {
+            await progress(0, totalEntries);
+        }
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+        var total = 0;
+        for (var index = 0; index < totalEntries; index++)
+        {
+            if (total >= MaxComponents)
+            {
+                break;
+            }
+            var (pageIndex, data) = entries[index];
+            rawCount++;
+            try
+            {
+                var instance = CreateWidget(data);
+                if (instance is not null)
+                {
+                    instance.IsVisible = false;
+                    Components[data.Id] = instance;
+                    _componentData[data.Id] = data;
+                    total++;
+                    Log.Info($"加载组件: {data.Id} ({data.Type}/{data.Style}) page={pageIndex}");
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Error($"创建组件失败: {e}");
+            }
+            if (progress is not null)
+            {
+                await progress(index + 1, totalEntries);
+            }
+            // 让出 UI
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         }
         Log.Info($"[ComponentManager] 共加载{total}个组件");
         MigrateCompactLayout(rawCount);

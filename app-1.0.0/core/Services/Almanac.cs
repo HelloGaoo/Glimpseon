@@ -54,44 +54,49 @@ public static class AlmanacService
         "鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪",
     };
 
+    private static readonly object Gate = new();
+
     public static AlmanacData? GetToday(DateTime? day = null)
     {
         var date = day?.Date ?? DateTime.Today;
         var key = date.ToString("yyyy-MM-dd");
-        if (Cache.TryGetValue(key, out var cached))
+        lock (Gate)
         {
-            return cached;
-        }
-        AlmanacData? data = null;
-        try
-        {
-            var solar = Solar.FromYmdHms(date.Year, date.Month, date.Day);
-            var lunar = solar.Lunar;
-            var holidays = new List<string>();
-            holidays.AddRange(solar.Festivals);
-            holidays.AddRange(lunar.Festivals);
-            holidays.AddRange(lunar.OtherFestivals);
-            data = new AlmanacData
+            if (Cache.TryGetValue(key, out var cached))
             {
-                Date = key,
-                LunarMonth = lunar.MonthInChinese + "月",
-                LunarDay = lunar.DayInChinese,
-                YearGz = lunar.YearInGanZhi,
-                MonthGz = lunar.MonthInGanZhi,
-                DayGz = lunar.DayInGanZhi,
-                Zodiac = lunar.YearShengXiao,
-                SolarTerm = lunar.JieQi,
-                Holiday = string.Join(",", holidays.Where(h => h.Length > 0)),
-                Good = lunar.DayYi.ToArray(),
-                Bad = lunar.DayJi.ToArray(),
-            };
-            Log.Debug($"黄历数据 {key} 宜{data.Good.Length} 忌{data.Bad.Length}");
+                return cached;
+            }
+            AlmanacData? data = null;
+            try
+            {
+                var solar = Solar.FromYmdHms(date.Year, date.Month, date.Day);
+                var lunar = solar.Lunar;
+                var holidays = new List<string>();
+                holidays.AddRange(solar.Festivals);
+                holidays.AddRange(lunar.Festivals);
+                holidays.AddRange(lunar.OtherFestivals);
+                data = new AlmanacData
+                {
+                    Date = key,
+                    LunarMonth = lunar.MonthInChinese + "月",
+                    LunarDay = lunar.DayInChinese,
+                    YearGz = lunar.YearInGanZhi,
+                    MonthGz = lunar.MonthInGanZhi,
+                    DayGz = lunar.DayInGanZhi,
+                    Zodiac = lunar.YearShengXiao,
+                    SolarTerm = lunar.JieQi,
+                    Holiday = string.Join(",", holidays.Where(h => h.Length > 0)),
+                    Good = lunar.DayYi.ToArray(),
+                    Bad = lunar.DayJi.ToArray(),
+                };
+                Log.Debug($"黄历数据 {key} 宜{data.Good.Length} 忌{data.Bad.Length}");
+            }
+            catch (Exception e)
+            {
+                Log.Error($"黄历数据生成失败 {e.Message}");
+            }
+            Cache[key] = data;
+            return data;
         }
-        catch (Exception e)
-        {
-            Log.Error($"黄历数据生成失败 {e.Message}");
-        }
-        Cache[key] = data;
-        return data;
     }
 }

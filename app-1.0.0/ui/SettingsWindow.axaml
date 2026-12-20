@@ -6,6 +6,16 @@
         Title="应用设置"
         Width="1150" Height="750"
         MinWidth="760" MinHeight="520">
+  <ui:GlimpseonWindow.Styles>
+    <Style Selector="Border.settings-card">
+      <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="16,13" />
+      <Setter Property="Margin" Value="0,0,0,6" />
+    </Style>
+  </ui:GlimpseonWindow.Styles>
   <Grid RowDefinitions="Auto,*">
     <!-- 标题行 -->
     <Border Grid.Row="0" Height="48" Margin="0,0,8,0">

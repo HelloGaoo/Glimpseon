@@ -38,6 +38,10 @@ public static class LanNotificationService
     private static int _restarting;
     private static bool _initialized;
     private static string? _fixedPin;
+    private static string[]? _addressCache;
+    private static long _addressCacheTicks;
+    private static int _addressRefreshing;
+    private const long AddressCacheTtlMs = 30_000;
 
     private sealed class PinFailureState
     {
@@ -51,6 +55,8 @@ public static class LanNotificationService
     public static string Pin { get; private set; } = "";
     public static string LastError { get; private set; } = "";
 
+    public static IReadOnlyList<(string Id, string Label)> Voices => TtsVoices;
+
     public static IReadOnlyList<string> Urls
     {
         get
@@ -59,14 +65,64 @@ public static class LanNotificationService
             {
                 return [];
             }
+            var addresses = CurrentAddresses();
             var pin = Uri.EscapeDataString(Pin);
-            var list = new List<string>();
-            foreach (var address in LocalAddresses())
+            var list = new string[addresses.Length];
+            for (var i = 0; i < addresses.Length; i++)
             {
-                list.Add($"http://{address}:{Port}/?pin={pin}");
+                list[i] = $"http://{addresses[i]}:{Port}/?pin={pin}";
             }
             return list;
         }
+    }
+
+    // 本机地址缓存
+    private static string[] CurrentAddresses()
+    {
+        var cached = Volatile.Read(ref _addressCache);
+        if (cached is not null)
+        {
+            if (Environment.TickCount64 - Volatile.Read(ref _addressCacheTicks) >= AddressCacheTtlMs)
+            {
+                QueueAddressRefresh();
+            }
+            return cached;
+        }
+        return RefreshAddressCache();
+    }
+
+    private static string[] RefreshAddressCache()
+    {
+        try
+        {
+            var list = LocalAddresses().ToArray();
+            Volatile.Write(ref _addressCache, list);
+            Volatile.Write(ref _addressCacheTicks, Environment.TickCount64);
+            return list;
+        }
+        catch
+        {
+            return ["127.0.0.1"];
+        }
+    }
+
+    private static void QueueAddressRefresh()
+    {
+        if (Interlocked.Exchange(ref _addressRefreshing, 1) == 1)
+        {
+            return;
+        }
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                RefreshAddressCache();
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _addressRefreshing, 0);
+            }
+        });
     }
 
     // 音色白名单
@@ -135,6 +191,7 @@ public static class LanNotificationService
             listener = null;
             cts = null;
             _ = Task.Run(() => AcceptLoopAsync(ownedListener, ownedCts));
+            QueueAddressRefresh();
             Log.Info($"[局域网通知] 监听 0.0.0.0:{port}");
         }
         catch (Exception e)

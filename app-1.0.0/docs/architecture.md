@@ -108,7 +108,7 @@ flowchart TD
     C --> D["下载到 data/wallpaper/wallpaper_*.jpg"]
     D --> E["history.json 记录 来源/分辨率/大小"]
     E --> F["按 WallpaperSaveLimit 清理超量"]
-    F --> G["Apply 回调 HomeView.SetWallpaper 显示"]
+    F --> G["Apply 回调 HomeView.SetWallpaperAsync 显示"]
     G --> H{"AutoSyncToDesktop"}
     H -->|"开"| I["Native.SetDesktop 经 SystemParametersInfoW 写系统桌面"]
 ```

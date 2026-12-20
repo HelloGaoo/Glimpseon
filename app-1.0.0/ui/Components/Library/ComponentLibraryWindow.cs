@@ -34,9 +34,14 @@ public sealed partial class ComponentLibraryWindow : GlimpseonWindow
     private readonly ComponentRegistry _registry;
     private readonly Func<IReadOnlyDictionary<string, int>>? _placedCounts;
     private readonly Dictionary<string, ComponentCard> _cards = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _cardLabels = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _previewing = new(StringComparer.OrdinalIgnoreCase);
     private readonly ComponentPreviewRenderer _previews = new();
     private CancellationTokenSource? _previewCts;
+    private List<ComponentDefinition> _filterDefs = new();
+    private int _filterIndex;
+    private int _filterGeneration;
+    private bool _previewPumpRunning;
     private IReadOnlyDictionary<string, int> _counts = NoCounts;
     private ComponentDefinition? _selected;
     private string _selectedCategory = AllCategory;
@@ -44,7 +49,6 @@ public sealed partial class ComponentLibraryWindow : GlimpseonWindow
     private int _detailVersion;
     private bool _ready;
     private bool _opened;
-    private Bitmap? _windowBitmap;
 
     public Action<string>? DefinitionActivated;
 
@@ -69,7 +73,7 @@ public sealed partial class ComponentLibraryWindow : GlimpseonWindow
         LoadWindowIcon();
 
         BuildNav();
-        BuildCards();
+        BuildCardLabels();
         _ready = true;
         _theme = ActualThemeVariant;
         ApplyFilter();
@@ -93,7 +97,7 @@ public sealed partial class ComponentLibraryWindow : GlimpseonWindow
         {
             _opened = true;
             RefreshPlaced();
-            _ = FillPreviewsAsync();
+            QueueInitialFill();
         };
         Activated += (_, _) =>
         {
@@ -107,7 +111,6 @@ public sealed partial class ComponentLibraryWindow : GlimpseonWindow
             _opened = false;
             CancelPreviews();
             _previews.Dispose();
-            _windowBitmap?.Dispose();
         };
         ActualThemeVariantChanged += (_, _) => OnThemeChanged();
     }
@@ -126,14 +129,13 @@ public sealed partial class ComponentLibraryWindow : GlimpseonWindow
     {
         try
         {
-            var path = Paths.GetResourcePath(Constants.AppIcon);
-            if (!File.Exists(path))
+            var bitmap = AppIconCache.GetBitmap();
+            if (bitmap is null)
             {
                 return;
             }
-            _windowBitmap = new Bitmap(path);
-            Icon = _windowBitmap;
-            WindowIcon.Source = _windowBitmap;
+            Icon = bitmap;
+            WindowIcon.Source = bitmap;
         }
         catch (Exception e)
         {
@@ -187,18 +189,25 @@ public sealed partial class ComponentLibraryWindow : GlimpseonWindow
         CardScroll.Offset = new Vector(0, 0);
     }
 
-    private void BuildCards()
+    private void BuildCardLabels()
     {
-        var labels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var category in _registry.GetCategoryInfos())
         {
-            labels[category.Key] = CategoryText(category);
+            _cardLabels[category.Key] = CategoryText(category);
         }
-        foreach (var definition in _registry.All)
+    }
+
+    private ComponentCard GetOrCreateCard(ComponentDefinition definition)
+    {
+        if (_cards.TryGetValue(definition.Id, out var card))
         {
-            var label = labels.GetValueOrDefault(definition.Category, definition.Category);
-            _cards[definition.Id] = new ComponentCard(definition, label, OnCardSelected, Activate);
+            return card;
         }
+        var label = _cardLabels.GetValueOrDefault(definition.Category, definition.Category);
+        card = new ComponentCard(definition, label, OnCardSelected, Activate);
+        card.SetPlaced(_counts.GetValueOrDefault(definition.Id));
+        _cards[definition.Id] = card;
+        return card;
     }
 
     private void ApplyFilter()
@@ -207,29 +216,62 @@ public sealed partial class ComponentLibraryWindow : GlimpseonWindow
         {
             return;
         }
-        var definitions = _registry.Search(SearchBox.Text, _selectedCategory);
+        _filterGeneration++;
+        _filterDefs = _registry.Search(SearchBox.Text, _selectedCategory).ToList();
+        _filterIndex = 0;
         CardPanel.Children.Clear();
-        foreach (var definition in definitions)
+        if (_opened)
         {
-            if (!_cards.TryGetValue(definition.Id, out var card))
-            {
-                continue;
-            }
-            CardPanel.Children.Add(card);
-            if (_opened && !card.HasPreview)
-            {
-                var target = card;
-                Dispatcher.UIThread.Post(() => _ = FillCardPreviewAsync(target), DispatcherPriority.Background);
-            }
+            AppendFilterBatch();
         }
-        UpdateHeader(definitions.Count);
-        EmptyState.IsVisible = definitions.Count == 0;
+        UpdateHeader(_filterDefs.Count);
+        EmptyState.IsVisible = _filterDefs.Count == 0;
         EmptyText.Text = string.IsNullOrWhiteSpace(SearchBox.Text)
             ? AppUtils.Tr("component_library.no_components")
             : AppUtils.Tr("component_library.no_result");
-        if (_selected is not null && definitions.All(d => d.Id != _selected.Id))
+        if (_selected is not null && _filterDefs.All(d => d.Id != _selected.Id))
         {
             ShowDetail(null);
+        }
+    }
+
+    private void QueueInitialFill()
+    {
+        var generation = _filterGeneration;
+        DispatcherTimer.RunOnce(() =>
+        {
+            if (_opened && generation == _filterGeneration)
+            {
+                AppendFilterBatch();
+            }
+        }, TimeSpan.FromMilliseconds(24));
+    }
+
+    // 分批挂卡片
+    private void AppendFilterBatch()
+    {
+        var generation = _filterGeneration;
+        var limit = 4;
+        var added = 0;
+        while (_filterIndex < _filterDefs.Count && added < limit)
+        {
+            var definition = _filterDefs[_filterIndex++];
+            CardPanel.Children.Add(GetOrCreateCard(definition));
+            added++;
+        }
+        if (_opened)
+        {
+            EnsurePreviewPump();
+        }
+        if (_filterIndex < _filterDefs.Count)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (generation == _filterGeneration && _ready && _opened)
+                {
+                    AppendFilterBatch();
+                }
+            }, DispatcherPriority.Background);
         }
     }
 
@@ -249,55 +291,113 @@ public sealed partial class ComponentLibraryWindow : GlimpseonWindow
         RefreshPlaced();
     }
 
-    private async Task FillPreviewsAsync()
+    private void EnsurePreviewPump()
     {
-        CancelPreviews();
-        var cts = new CancellationTokenSource();
-        _previewCts = cts;
-        foreach (var card in _cards.Values.ToList())
-        {
-            if (cts.IsCancellationRequested)
-            {
-                return;
-            }
-            if (TopLevel.GetTopLevel(card) is null || card.HasPreview)
-            {
-                continue;
-            }
-            try
-            {
-                await Task.Delay(12, cts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-            if (cts.IsCancellationRequested)
-            {
-                return;
-            }
-            await FillCardPreviewAsync(card);
-        }
-    }
-
-    private async Task FillCardPreviewAsync(ComponentCard card)
-    {
-        if (!_opened || card.HasPreview || !_previewing.Add(card.Definition.Id))
+        if (_previewPumpRunning || !_opened)
         {
             return;
         }
+        _previewCts ??= new CancellationTokenSource();
+        _previewPumpRunning = true;
+        _ = PumpPreviewsAsync(_previewCts);
+    }
+
+    // 分批加载预览
+    private async Task PumpPreviewsAsync(CancellationTokenSource source)
+    {
+        var token = source.Token;
+        var filled = 0;
         try
         {
-            var bitmap = await _previews.GetAsync(card.Definition);
-            if (bitmap is not null)
+            while (!token.IsCancellationRequested && _opened)
             {
-                card.SetPreview(bitmap);
+                var batch = new List<ComponentCard>(3);
+                foreach (var child in CardPanel.Children)
+                {
+                    if (child is ComponentCard card && !card.HasPreview && !_previewing.Contains(card.Definition.Id))
+                    {
+                        batch.Add(card);
+                        if (batch.Count >= 3)
+                        {
+                            break;
+                        }
+                    }
+                }
+                if (batch.Count == 0)
+                {
+                    if (_filterIndex < _filterDefs.Count)
+                    {
+                        await Task.Delay(16, token);
+                        continue;
+                    }
+                    break;
+                }
+                foreach (var card in batch)
+                {
+                    _previewing.Add(card.Definition.Id);
+                }
+                var tasks = batch.Select(card => _previews.GetAsync(card.Definition)).ToArray();
+                Bitmap?[] bitmaps;
+                try
+                {
+                    bitmaps = await Task.WhenAll(tasks);
+                }
+                catch (Exception e)
+                {
+                    Log.Debug($"[组件库] 预览批量加载失败: {e.Message}");
+                    bitmaps = new Bitmap?[batch.Count];
+                }
+                if (token.IsCancellationRequested || !_opened)
+                {
+                    break;
+                }
+                for (var i = 0; i < batch.Count; i++)
+                {
+                    if (bitmaps[i] is not null)
+                    {
+                        batch[i].SetPreview(bitmaps[i]);
+                    }
+                    _previewing.Remove(batch[i].Definition.Id);
+                }
+                filled += batch.Count;
+                GlimpseonMain.JankLog($"[JANK] Lib PreviewBatch {filled} t={GlimpseonMain.JankNow}");
+                await Task.Delay(16, token);
             }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[组件库] 预览加载失败: {e.Message}");
         }
         finally
         {
-            _previewing.Remove(card.Definition.Id);
+            if (ReferenceEquals(_previewCts, source))
+            {
+                _previewPumpRunning = false;
+                if (_opened && !token.IsCancellationRequested && HasPendingPreview())
+                {
+                    EnsurePreviewPump();
+                }
+            }
         }
+    }
+
+    private bool HasPendingPreview()
+    {
+        if (_filterIndex < _filterDefs.Count)
+        {
+            return true;
+        }
+        foreach (var child in CardPanel.Children)
+        {
+            if (child is ComponentCard card && !card.HasPreview && !_previewing.Contains(card.Definition.Id))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void CancelPreviews()
@@ -305,6 +405,8 @@ public sealed partial class ComponentLibraryWindow : GlimpseonWindow
         _previewCts?.Cancel();
         _previewCts?.Dispose();
         _previewCts = null;
+        _previewing.Clear();
+        _previewPumpRunning = false;
     }
 
     private void OnThemeChanged()
@@ -315,11 +417,11 @@ public sealed partial class ComponentLibraryWindow : GlimpseonWindow
         }
         _theme = ActualThemeVariant;
         DetailPreviewImage.Source = null;
+        CancelPreviews();
         foreach (var card in _cards.Values)
         {
             card.ClearPreview();
         }
-        _previewing.Clear();
         _previews.Clear();
         if (_selected is not null)
         {
@@ -327,7 +429,7 @@ public sealed partial class ComponentLibraryWindow : GlimpseonWindow
         }
         if (_opened)
         {
-            _ = FillPreviewsAsync();
+            EnsurePreviewPump();
         }
     }
 

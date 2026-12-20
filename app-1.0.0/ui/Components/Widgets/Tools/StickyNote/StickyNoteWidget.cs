@@ -88,7 +88,7 @@ public sealed class StickyNoteWidget : WidgetCardBase
         MinHeight = 0,
         VerticalAlignment = VerticalAlignment.Stretch,
     };
-    private string _c = "#E7C56A";
+    private readonly bool _preview;
     private readonly NoteRules _rules = new()
     {
         IsHitTestVisible = false,
@@ -108,9 +108,16 @@ public sealed class StickyNoteWidget : WidgetCardBase
     };
     private string? _dataFile;
     private readonly DispatcherTimer _saveTimer;
+    private AvColor _headerColor;
+    private bool _loading;
+    private bool _loaded;
+    private bool _dirty;
+    private int _loadVersion;
+    private Task _saveChain = Task.CompletedTask;
 
     public StickyNoteWidget(ComponentDefinition definition, JsonElement? config) : base(definition)
     {
+        _preview = PreviewSamples.Active;
         var colorKey = "yellow";
         if (config is { ValueKind: JsonValueKind.Object } obj
             && obj.TryGetProperty("color", out var c)
@@ -118,7 +125,7 @@ public sealed class StickyNoteWidget : WidgetCardBase
         {
             colorKey = c.GetString() ?? "yellow";
         }
-        _c = Colors.GetValueOrDefault(colorKey, Colors["yellow"]);
+        _headerColor = AvColor.Parse(Colors.GetValueOrDefault(colorKey, Colors["yellow"]));
 
         // 覆盖 Fluent TextBox 各状态底色 便签纸面必须透出卡片皮肤
         foreach (var key in new[]
@@ -168,6 +175,11 @@ public sealed class StickyNoteWidget : WidgetCardBase
         _editor.TextChanged += (_, _) =>
         {
             UpdateCount();
+            if (_loading)
+            {
+                return;
+            }
+            _dirty = true;
             _saveTimer.Stop();
             _saveTimer.Start();
         };
@@ -188,9 +200,11 @@ public sealed class StickyNoteWidget : WidgetCardBase
             Save();
         };
         ApplyStickyStyle();
-        if (PreviewSamples.Active)
+        if (_preview)
         {
+            _loading = true;
             _editor.Text = PreviewSamples.StickyNoteText;
+            _loading = false;
         }
         UpdateCount();
     }
@@ -204,37 +218,85 @@ public sealed class StickyNoteWidget : WidgetCardBase
     protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        if (_dataFile is null && !string.IsNullOrEmpty(ComponentId))
+        if (_loaded || _preview || string.IsNullOrEmpty(ComponentId))
         {
-            _dataFile = IOPath.Combine(Paths.DataUser, "notes", $"{ComponentId}.json");
-            try
+            return;
+        }
+        _dataFile ??= IOPath.Combine(Paths.DataUser, "notes", $"{ComponentId}.json");
+        _loaded = true;
+        _ = LoadAsync();
+    }
+
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        if (_saveTimer.IsEnabled)
+        {
+            _saveTimer.Stop();
+            Save();
+        }
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    // 后台读便签
+    private async Task LoadAsync()
+    {
+        var file = _dataFile;
+        if (file is null)
+        {
+            return;
+        }
+        var version = ++_loadVersion;
+        string? text = null;
+        try
+        {
+            if (File.Exists(file))
             {
-                if (File.Exists(_dataFile)
-                    && JsonNode.Parse(File.ReadAllText(_dataFile)) is JsonObject obj)
-                {
-                    _editor.Text = (string?)obj["text"] ?? "";
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Warning($"[Note] 加载便签失败: {ex.Message}");
+                text = await Task.Run(() =>
+                    JsonNode.Parse(File.ReadAllText(file)) is JsonObject obj
+                        ? (string?)obj["text"] ?? ""
+                        : null);
             }
         }
+        catch (Exception ex)
+        {
+            Log.Warning($"[Note] 加载便签失败: {ex.Message}");
+        }
+        if (version != _loadVersion || text is null || _dirty)
+        {
+            return;
+        }
+        if (VisualRoot is null)
+        {
+            _loaded = false;
+            return;
+        }
+        _loading = true;
+        _editor.Text = text;
+        _loading = false;
     }
 
     private void Save()
     {
+        if (_preview || _dataFile is null)
+        {
+            return;
+        }
+        _dirty = false;
+        var file = _dataFile;
+        var json = new JsonObject { ["text"] = _editor.Text ?? "" }.ToJsonString();
+        _saveChain = _saveChain.ContinueWith(_ => WriteFile(file, json), TaskScheduler.Default);
+    }
+
+    private static void WriteFile(string file, string json)
+    {
         try
         {
-            if (_dataFile is null)
+            var dir = IOPath.GetDirectoryName(file);
+            if (dir is not null)
             {
-                return;
+                Directory.CreateDirectory(dir);
             }
-            Directory.CreateDirectory(IOPath.GetDirectoryName(_dataFile)!);
-            File.WriteAllText(_dataFile, new JsonObject
-            {
-                ["text"] = _editor.Text ?? "",
-            }.ToJsonString());
+            File.WriteAllText(file, json);
         }
         catch (Exception e)
         {
@@ -247,7 +309,7 @@ public sealed class StickyNoteWidget : WidgetCardBase
     {
         base.ApplyCardStyle();
         var p = WidgetSurfacePalette.Resolve(CardIsDark);
-        var header = AvColor.Parse(_c);
+        var header = _headerColor;
         _dot.Background = new SolidColorBrush(header);
         _date.Foreground = WidgetInk.Muted(p.Text);
         _header.BorderBrush = new SolidColorBrush(p.Line);

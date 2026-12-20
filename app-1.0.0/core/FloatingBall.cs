@@ -354,26 +354,31 @@ internal static class Audio
         ep?.SetMasterVolumeLevelScalar((float)Math.Clamp(volume, 0, 1), ref _ctx);
     }
 
+    private static readonly object EndpointLock = new();
+
     private static IAudioEndpointVolume? Endpoint()
     {
-        if (_endpoint is not null)
+        lock (EndpointLock)
         {
+            if (_endpoint is not null)
+            {
+                return _endpoint;
+            }
+            try
+            {
+                var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+                enumerator.GetDefaultAudioEndpoint(0, 0, out var device);
+                var iid = typeof(IAudioEndpointVolume).GUID;
+                // CLSCTX_ALL
+                device.Activate(ref iid, 0x17, IntPtr.Zero, out var iface);
+                _endpoint = (IAudioEndpointVolume)iface;
+            }
+            catch (Exception e)
+            {
+                Log.Warning($"音量设备打不开: {e.Message}");
+            }
             return _endpoint;
         }
-        try
-        {
-            var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
-            enumerator.GetDefaultAudioEndpoint(0, 0, out var device);
-            var iid = typeof(IAudioEndpointVolume).GUID;
-            // CLSCTX_ALL
-            device.Activate(ref iid, 0x17, IntPtr.Zero, out var iface);
-            _endpoint = (IAudioEndpointVolume)iface;
-        }
-        catch (Exception e)
-        {
-            Log.Warning($"音量设备打不开: {e.Message}");
-        }
-        return _endpoint;
     }
 
     [ComImport]

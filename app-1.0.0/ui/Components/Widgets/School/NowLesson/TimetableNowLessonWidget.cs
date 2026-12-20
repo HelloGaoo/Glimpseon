@@ -137,7 +137,13 @@ public sealed class TimetableNowLessonWidget : WidgetCardBase
         ReadConfig(config);
         ApplyCardStyle();
         ApplyStyle();
-        ActualThemeVariantChanged += (_, _) => ApplyStyle();
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            if (ShouldApplyThemeChange())
+            {
+                ApplyStyle();
+            }
+        };
         SizeChanged += (_, _) => Relayout();
 
         // 原版 1s 起步 正常态 5s

@@ -253,7 +253,7 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         _progTimer.Tick += (_, _) => UpdateProgress();
         _volumeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _volumeTimer.Tick += (_, _) => UpdateVolume();
-        UpdateVolume();
+        // 挂载后读音量
 
         _wave.DarkProvider = () => CardIsDark;
         Config.ShowMediaInfo.ValueChanged += _ => IsVisible = Config.ShowMediaInfo.Value;
@@ -292,10 +292,13 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         };
         ActualThemeVariantChanged += (_, _) =>
         {
-            ApplyStyle();
-            if (!_hasThumb)
+            if (ShouldApplyThemeChange())
             {
-                SetDefaultCover();
+                ApplyStyle();
+                if (!_hasThumb)
+                {
+                    SetDefaultCover();
+                }
             }
         };
         SizeChanged += (_, _) => ApplyStyle();
@@ -378,12 +381,28 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         {
             return;
         }
+        Bitmap bitmap;
         try
         {
-            await Dispatcher.UIThread.InvokeAsync(() => ApplyCover(data));
+            // 后台解码封面
+            bitmap = await Task.Run(() =>
+            {
+                using var ms = new MemoryStream(data);
+                return new Bitmap(ms);
+            });
+        }
+        catch (Exception)
+        {
+            Log.Warning($"[MP] 封面数据解码失败 ({data.Length}B)");
+            return;
+        }
+        try
+        {
+            await Dispatcher.UIThread.InvokeAsync(() => ApplyCoverBitmap(bitmap));
         }
         catch (Exception e)
         {
+            bitmap.Dispose();
             Log.Debug($"[MP] 应用封面失败 控件已卸载: {e.Message}");
         }
     }
@@ -402,6 +421,11 @@ public sealed class MediaPlayerWidget : WidgetCardBase
             Log.Warning($"[MP] 封面数据解码失败 ({data.Length}B)");
             return;
         }
+        ApplyCoverBitmap(bitmap);
+    }
+
+    private void ApplyCoverBitmap(Bitmap bitmap)
+    {
         _hasThumb = true;
         _coverHost.Transitions = null;
         _coverHost.Opacity = 0;
@@ -865,8 +889,8 @@ public sealed class MediaPlayerWidget : WidgetCardBase
         if (!PreviewSamples.Active)
         {
             _volumeTimer.Start();
-            UpdateVolume();
         }
+        _ = UpdateVolumeAsync();
     }
 
     protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
@@ -876,9 +900,41 @@ public sealed class MediaPlayerWidget : WidgetCardBase
     }
 
     // 系统音量只读显示 图标/百分比同一基线
-    private void UpdateVolume()
+    private void UpdateVolume() => _ = UpdateVolumeAsync();
+
+    private bool _volumeReading;
+
+    private async Task UpdateVolumeAsync()
     {
-        var volume = PreviewSamples.Active ? 0.42 : Audio.Volume;
+        if (PreviewSamples.Active)
+        {
+            ApplyVolume(0.42);
+            return;
+        }
+        if (_volumeReading)
+        {
+            return;
+        }
+        _volumeReading = true;
+        double volume;
+        try
+        {
+            // 异步初始化音频
+            volume = await Task.Run(() => Audio.Volume);
+        }
+        catch
+        {
+            volume = 0;
+        }
+        finally
+        {
+            _volumeReading = false;
+        }
+        ApplyVolume(volume);
+    }
+
+    private void ApplyVolume(double volume)
+    {
         var percent = (int)Math.Round(Math.Clamp(volume, 0, 1) * 100);
         var glyph = percent == 0 ? AppIcons.Mute : AppIcons.Volume;
         var inlines = _volumeText.Inlines ??= new Avalonia.Controls.Documents.InlineCollection();

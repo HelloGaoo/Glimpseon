@@ -27,6 +27,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using FluentAvalonia.UI.Controls;
@@ -58,6 +59,41 @@ internal static class ThemeSense
             return false;
         }
         return Application.Current?.ActualThemeVariant == ThemeVariant.Dark;
+    }
+}
+
+// 共享光标
+internal static class UiCursors
+{
+    public static readonly Cursor Hand = new(StandardCursorType.Hand);
+    public static readonly Cursor Arrow = new(StandardCursorType.Arrow);
+}
+
+// 应用图标缓存
+internal static class AppIconCache
+{
+    private static readonly Lazy<Bitmap?> Shared = new(Load);
+
+    public static Bitmap? GetBitmap() => Shared.Value;
+
+    private static Bitmap? Load()
+    {
+        try
+        {
+            var path = Paths.GetResourcePath(Constants.AppIcon);
+            if (!File.Exists(path))
+            {
+                Log.Warning("应用图标文件不存在");
+                return null;
+            }
+            using var stream = File.OpenRead(path);
+            return Bitmap.DecodeToWidth(stream, 128);
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"应用图标加载失败: {e.Message}");
+            return null;
+        }
     }
 }
 
@@ -369,8 +405,22 @@ public static class Common
         }
     }
 
-    public static Color ParseAccentColor(string? text) =>
-        !string.IsNullOrWhiteSpace(text) && Color.TryParse(text.Trim(), out var c) ? c : Color.Parse("#30c361");
+    public static Color ParseAccentColor(string? text)
+    {
+        var key = text?.Trim() ?? "";
+        var cache = _accentCache;
+        if (cache is not null && string.Equals(cache.Key, key, StringComparison.Ordinal))
+        {
+            return cache.Value;
+        }
+        var color = key.Length > 0 && Color.TryParse(key, out var parsed) ? parsed : Color.Parse("#30c361");
+        _accentCache = new AccentEntry(key, color);
+        return color;
+    }
+
+    private sealed record AccentEntry(string Key, Color Value);
+
+    private static AccentEntry? _accentCache;
 
     /// <summary>同色系提亮/压暗 k∈[-1,1]</summary>
     public static Color ShiftColor(Color c, double k)
@@ -577,11 +627,17 @@ public class GlimpseonWindow : FAAppWindow
 
     protected override void OnLoaded(RoutedEventArgs e)
     {
+        var trace = GlimpseonMain.JankTraceEnabled;
+        var loadedWatch = trace ? System.Diagnostics.Stopwatch.StartNew() : null;
         base.OnLoaded(e);
         if (EnableMicaWindow && IsMicaSupported)
         {
             TransparencyLevelHint = [WindowTransparencyLevel.Mica];
             Background = Brushes.Transparent;
+        }
+        if (loadedWatch is not null)
+        {
+            GlimpseonMain.JankLog($"[JANK] {GetType().Name}.OnLoaded {loadedWatch.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow} enableMica={EnableMicaWindow} level={TransparencyLevelHint?.FirstOrDefault()}");
         }
     }
 }
@@ -794,27 +850,29 @@ public sealed class WidgetSurfacePalette
     public Color BandB { get; private init; }
     public Color Gutter { get; private init; }
 
-    public static WidgetSurfacePalette Resolve(bool dark) => dark
-        ? new()
-        {
-            Card = Color.FromRgb(30, 30, 30),
-            Text = Colors.White,
-            Sub = Color.Parse("#c8c8c8"),
-            Line = Color.FromRgb(74, 74, 74),
-            BandA = Color.FromRgb(30, 30, 30),
-            BandB = Color.FromRgb(37, 37, 37),
-            Gutter = Color.FromRgb(43, 43, 43),
-        }
-        : new()
-        {
-            Card = Colors.White,
-            Text = Colors.Black,
-            Sub = Color.Parse("#4d4d4d"),
-            Line = Color.FromRgb(200, 200, 200),
-            BandA = Colors.White,
-            BandB = Color.FromRgb(246, 246, 246),
-            Gutter = Color.FromRgb(240, 240, 240),
-        };
+    private static readonly WidgetSurfacePalette Dark = new()
+    {
+        Card = Color.FromRgb(30, 30, 30),
+        Text = Colors.White,
+        Sub = Color.Parse("#c8c8c8"),
+        Line = Color.FromRgb(74, 74, 74),
+        BandA = Color.FromRgb(30, 30, 30),
+        BandB = Color.FromRgb(37, 37, 37),
+        Gutter = Color.FromRgb(43, 43, 43),
+    };
+
+    private static readonly WidgetSurfacePalette Light = new()
+    {
+        Card = Colors.White,
+        Text = Colors.Black,
+        Sub = Color.Parse("#4d4d4d"),
+        Line = Color.FromRgb(200, 200, 200),
+        BandA = Colors.White,
+        BandB = Color.FromRgb(246, 246, 246),
+        Gutter = Color.FromRgb(240, 240, 240),
+    };
+
+    public static WidgetSurfacePalette Resolve(bool dark) => dark ? Dark : Light;
 
     /// <summary>底色向 tint 预混</summary>
     public Color Blend(Color tint, double t) => Color.FromArgb(255,
@@ -831,17 +889,29 @@ public static class CardInk
     public const double MutedOpacity = WidgetInk.MutedOpacity;
     public const double FaintOpacity = WidgetInk.FaintOpacity;
 
-    public static SolidColorBrush Fg(WidgetSurfacePalette p) => new(p.Text);
+    // 共享画刷 只读
+    private static readonly SolidColorBrush DarkFgBrush = new(Colors.White);
+    private static readonly SolidColorBrush DarkMutedBrush = new(Colors.White, MutedOpacity);
+    private static readonly SolidColorBrush DarkFaintBrush = new(Colors.White, FaintOpacity);
+    private static readonly SolidColorBrush LightFgBrush = new(Colors.Black);
+    private static readonly SolidColorBrush LightMutedBrush = new(Colors.Black, MutedOpacity);
+    private static readonly SolidColorBrush LightFaintBrush = new(Colors.Black, FaintOpacity);
+    private static readonly SolidColorBrush WarnBrushShared = new(Color.Parse("#f0a33a"));
+    private static readonly SolidColorBrush DangerBrushShared = new(Color.Parse("#e5484d"));
+
+    private static bool IsLightPalette(WidgetSurfacePalette p) => ReferenceEquals(p, WidgetSurfacePalette.Resolve(false));
+
+    public static SolidColorBrush Fg(WidgetSurfacePalette p) => IsLightPalette(p) ? LightFgBrush : DarkFgBrush;
 
     // 次级文本 88% 弱化
-    public static SolidColorBrush Muted(WidgetSurfacePalette p) => new(p.Text, MutedOpacity);
+    public static SolidColorBrush Muted(WidgetSurfacePalette p) => IsLightPalette(p) ? LightMutedBrush : DarkMutedBrush;
 
     // 极弱 占位/脚注 72%
-    public static SolidColorBrush Faint(WidgetSurfacePalette p) => new(p.Text, FaintOpacity);
+    public static SolidColorBrush Faint(WidgetSurfacePalette p) => IsLightPalette(p) ? LightFaintBrush : DarkFaintBrush;
 
     // 语义色: 警示/危险 阈值触发
-    public static SolidColorBrush Warn() => new(Color.Parse("#f0a33a"));
-    public static SolidColorBrush Danger() => new(Color.Parse("#e5484d"));
+    public static SolidColorBrush Warn() => WarnBrushShared;
+    public static SolidColorBrush Danger() => DangerBrushShared;
 }
 
 // 组件统一强调色 用户主题色兜底

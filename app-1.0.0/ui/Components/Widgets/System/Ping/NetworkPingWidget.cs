@@ -121,7 +121,13 @@ public sealed class NetworkPingWidget : WidgetCardBase
         Content = Card;
 
         _chart.DarkProvider = () => CardIsDark;
-        ActualThemeVariantChanged += (_, _) => ApplyPalette();
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            if (ShouldApplyThemeChange())
+            {
+                ApplyPalette();
+            }
+        };
         AppearanceChanged += ApplyPalette;
 
         if (PreviewSamples.Active)

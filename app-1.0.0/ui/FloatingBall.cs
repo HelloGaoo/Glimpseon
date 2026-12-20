@@ -425,9 +425,15 @@ public class FloatingBallWindow : Window
             WritingPadService.BallHandleProvider = null;
         };
 
+        var contentWatch = System.Diagnostics.Stopwatch.StartNew();
         Content = BuildContent();
+        GlimpseonMain.JankLog($"[JANK] FB BuildContent {contentWatch.ElapsedMilliseconds}ms");
+        contentWatch.Restart();
         SnapCollapsedLayout();
+        GlimpseonMain.JankLog($"[JANK] FB Snap {contentWatch.ElapsedMilliseconds}ms");
+        contentWatch.Restart();
         PlaceInitial();
+        GlimpseonMain.JankLog($"[JANK] FB Place {contentWatch.ElapsedMilliseconds}ms");
 
         Opened += (_, _) =>
         {
@@ -443,6 +449,12 @@ public class FloatingBallWindow : Window
 
     private Canvas BuildContent()
     {
+        var cw = System.Diagnostics.Stopwatch.StartNew();
+        void Mark(string name)
+        {
+            if (cw.ElapsedMilliseconds >= 8) GlimpseonMain.JankLog($"[JANK] FB build {name} {cw.ElapsedMilliseconds}ms");
+            cw.Restart();
+        }
         // 工具条底板
         StyleBar(_bar);
         _bar.Height = BarH;
@@ -483,9 +495,11 @@ public class FloatingBallWindow : Window
             Canvas.SetTop(btn, (BarH - BtnSize) / 2);
             _canvas.Children.Add(btn);
         }
+        Mark("main buttons");
 
         // 球
         var logo = LoadLogo();
+        Mark("logo");
         _ball.Width = BallSize;
         _ball.Height = BallSize;
         _ball.CornerRadius = new CornerRadius(BallSize / 2);
@@ -496,6 +510,7 @@ public class FloatingBallWindow : Window
         _ball.Child = logo;
         Canvas.SetTop(_ball, 1);
         _canvas.Children.Add(_ball);
+        Mark("ball");
 
         _ball.PointerPressed += OnBallPressed;
         _ball.PointerMoved += OnBallMoved;
@@ -554,6 +569,7 @@ public class FloatingBallWindow : Window
         wbRow.Children.Add(_wbWhite);
         wbRow.Children.Add(_wbFreeze);
         wbRow.Children.Add(wbClose);
+        Mark("wb buttons");
 
         _writingBar.Child = wbRow;
         StyleBar(_writingBar);
@@ -566,20 +582,26 @@ public class FloatingBallWindow : Window
         _canvas.Children.Add(_writingBar);
 
         // 清屏/笔设置共用槽位
+        Mark("wb row+bar");
         _clearRow = new BottomRow(BuildClearBar(), ClearBarH);
+        Mark("clear");
         _canvas.Children.Add(_clearRow.Bar);
 
         _penRow = new BottomRow(BuildPenBar(), PenBarH);
+        Mark("pen");
         _canvas.Children.Add(_penRow.Bar);
 
         _volRow = new BottomRow(BuildVolBar(), VolBarH, _volBtn);
+        Mark("vol");
         _canvas.Children.Add(_volRow.Bar);
 
         _brightRow = new BottomRow(BuildBrightBar(), VolBarH);
+        Mark("bright");
         _canvas.Children.Add(_brightRow.Bar);
 
         // 自定义按钮条 更多键唤出
         _cusRow = new BottomRow(BuildCusBar(), CusBarH, _moreBtn);
+        Mark("cus");
         _canvas.Children.Add(_cusRow.Bar);
         _rows = [_clearRow, _penRow, _volRow, _brightRow, _cusRow];
         CustomActions.Changed += OnCustomActionsChanged;
@@ -656,16 +678,61 @@ public class FloatingBallWindow : Window
     private Border BuildBrightBar()
     {
         _brightSlide = BuildSlideBar(VolBarW, VolBarH, VolKnobSize, VolKnobInset, "亮度", BrightKnobIcon());
-        _brightSlide.SetValue(SystemBrightnessRatio());
+        // 亮度后台刷新
+        _brightSlide.SetValue(_brightnessRatio);
         _brightSlide.Moved += OnBrightnessDrag;
         BrightLabel();
-        PushBrightness(_brightSlide.Value);
         return _brightSlide.Bar;
     }
 
+    private double _brightnessRatio = 1.0;
+    private bool _brightnessReading;
+    private int _brightnessReadVersion;
+
+    private void RefreshBrightnessAsync()
+    {
+        if (_brightnessReading)
+        {
+            return;
+        }
+        _brightnessReading = true;
+        var version = _brightnessReadVersion;
+        _ = Task.Run(() =>
+        {
+            var ratio = 1.0;
+            try
+            {
+                var raw = Native.GetBrightness();
+                if (raw >= 0)
+                {
+                    ratio = Math.Clamp(raw, 0, 100) / 100.0;
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Debug($"亮度读取失败: {e.Message}");
+            }
+            Dispatcher.UIThread.Post(() =>
+            {
+                _brightnessReading = false;
+                if (version != _brightnessReadVersion)
+                {
+                    return;
+                }
+                _brightnessRatio = ratio;
+                if (_brightRow.IsOpen)
+                {
+                    _brightSlide.SetValue(ratio);
+                    BrightLabel();
+                }
+            });
+        });
+    }
 
     private void OnBrightnessDrag()
     {
+        _brightnessReadVersion++;
+        _brightnessRatio = _brightSlide.Value;
         BrightLabel();
         PushBrightness(_brightSlide.Value);
     }
@@ -690,9 +757,6 @@ public class FloatingBallWindow : Window
         _brightSlide.Label.Text = $"亮度 {pct}%";
     }
 
-    // 读系统亮度 读不到按 100
-    private static double SystemBrightnessRatio() => Math.Clamp(Native.GetBrightness(), 0, 100) / 100.0;
-
     // 与音量条互斥
     private void ToggleBrightnessBar()
     {
@@ -702,12 +766,13 @@ public class FloatingBallWindow : Window
             return;
         }
         CloseVolumeBar();
-        _brightSlide.SetValue(SystemBrightnessRatio());
+        _brightSlide.SetValue(_brightnessRatio);
         BrightLabel();
         _brightRow.Set(true);
         UpdateWindowHeight();
         StartAnim();
         SyncMainBarLock();
+        RefreshBrightnessAsync();
     }
 
     private void CloseBrightnessBar()

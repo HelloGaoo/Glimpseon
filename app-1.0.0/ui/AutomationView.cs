@@ -951,6 +951,36 @@ public class AutomationView : UserControl
         row.Child = wrap;
         return row;
     }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        if (!GlimpseonMain.JankTraceEnabled)
+        {
+            return base.MeasureOverride(availableSize);
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var size = base.MeasureOverride(availableSize);
+        if (sw.ElapsedMilliseconds >= 2)
+        {
+            GlimpseonMain.JankLog($"[JANK] {GetType().Name} Measure {sw.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+        }
+        return size;
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        if (!GlimpseonMain.JankTraceEnabled)
+        {
+            return base.ArrangeOverride(finalSize);
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var size = base.ArrangeOverride(finalSize);
+        if (sw.ElapsedMilliseconds >= 2)
+        {
+            GlimpseonMain.JankLog($"[JANK] {GetType().Name} Arrange {sw.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+        }
+        return size;
+    }
 }
 
 

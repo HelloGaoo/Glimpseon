@@ -49,7 +49,9 @@ public class AboutView : UserControl
     private Border? _updateStatusDot;
     private Border? _versionCard;
     private Button? _checkUpdateButton;
-    private MarkdownScrollViewer? _changelogViewer;
+    private Control? _changelogViewer;
+    private Grid? _changelogHost;
+    private TextBlock? _changelogPlaceholder;
     private Window? OwnerWindow => TopLevel.GetTopLevel(this) as Window;
 
     private bool _hasNewVersion;
@@ -360,12 +362,18 @@ public class AboutView : UserControl
         });
         // Markdown.Avalonia ClassIsland fork 12.0.0 适配 Avalonia 12 11.x 版本二进制不兼容勿回退
         // 填满卡片剩余高度 溢出在日志区内部滚动
-        _changelogViewer = new MarkdownScrollViewer
+        _changelogHost = new Grid();
+        _changelogPlaceholder = new TextBlock
         {
-            Markdown = AppUtils.Tr("update.changelog_auto_load"),
+            Text = AppUtils.Tr("update.changelog_auto_load"),
+            FontSize = 13,
+            Opacity = 0.7,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Top,
         };
-        Grid.SetRow(_changelogViewer, 1);
-        changelogGrid.Children.Add(_changelogViewer);
+        _changelogHost.Children.Add(_changelogPlaceholder);
+        Grid.SetRow(_changelogHost, 1);
+        changelogGrid.Children.Add(_changelogHost);
         changelogCard.Child = changelogGrid;
         Grid.SetRow(changelogCard, 1);
         panel.Children.Add(changelogCard);
@@ -488,14 +496,41 @@ public class AboutView : UserControl
                 Log.Error($"加载更新日志失败 {e.Message}");
                 text = AppUtils.Tr("update.load_failed");
             }
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (_changelogViewer is not null)
-                {
-                    _changelogViewer.Markdown = text;
-                }
-            });
+            Dispatcher.UIThread.Post(() => SetChangelog(text));
         });
+    }
+
+    // 更新日志
+    private void SetChangelog(string text)
+    {
+        if (_changelogHost is null)
+        {
+            return;
+        }
+        var placeholderKey = AppUtils.Tr("update.changelog_auto_load");
+        var plain = string.IsNullOrWhiteSpace(text) || string.Equals(text, placeholderKey, StringComparison.Ordinal);
+        if (_changelogViewer is not null)
+        {
+            _changelogHost.Children.Remove(_changelogViewer);
+            _changelogViewer = null;
+        }
+        if (plain)
+        {
+            if (_changelogPlaceholder is not null)
+            {
+                _changelogPlaceholder.Text = string.IsNullOrWhiteSpace(text) ? placeholderKey : text;
+                _changelogPlaceholder.IsVisible = true;
+            }
+            return;
+        }
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        _changelogViewer = LightMarkdown.Render(text);
+        _changelogHost.Children.Add(_changelogViewer);
+        if (_changelogPlaceholder is not null)
+        {
+            _changelogPlaceholder.IsVisible = false;
+        }
+        GlimpseonMain.JankLog($"[JANK] ChangelogRender {watch.ElapsedMilliseconds}ms len={text.Length}");
     }
 
     // 检查更新
@@ -580,13 +615,7 @@ public class AboutView : UserControl
 
                 if (!string.IsNullOrEmpty(result.Changelog))
                 {
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        if (_changelogViewer is not null)
-                        {
-                            _changelogViewer.Markdown = result.Changelog!;
-                        }
-                    });
+                    Dispatcher.UIThread.Post(() => SetChangelog(result.Changelog!));
                 }
 
                 if (autoCheck && Config.AutoUpdate.Value)
@@ -607,13 +636,7 @@ public class AboutView : UserControl
                 }
                 if (!string.IsNullOrEmpty(result.Changelog))
                 {
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        if (_changelogViewer is not null)
-                        {
-                            _changelogViewer.Markdown = result.Changelog!;
-                        }
-                    });
+                    Dispatcher.UIThread.Post(() => SetChangelog(result.Changelog!));
                 }
             }
         }
@@ -935,5 +958,35 @@ public class AboutView : UserControl
         {
             Log.Debug($"[关于] 打开链接失败 {url}: {e.Message}");
         }
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        if (!GlimpseonMain.JankTraceEnabled)
+        {
+            return base.MeasureOverride(availableSize);
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var size = base.MeasureOverride(availableSize);
+        if (sw.ElapsedMilliseconds >= 2)
+        {
+            GlimpseonMain.JankLog($"[JANK] {GetType().Name} Measure {sw.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+        }
+        return size;
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        if (!GlimpseonMain.JankTraceEnabled)
+        {
+            return base.ArrangeOverride(finalSize);
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var size = base.ArrangeOverride(finalSize);
+        if (sw.ElapsedMilliseconds >= 2)
+        {
+            GlimpseonMain.JankLog($"[JANK] {GetType().Name} Arrange {sw.ElapsedMilliseconds}ms t={GlimpseonMain.JankNow}");
+        }
+        return size;
     }
 }

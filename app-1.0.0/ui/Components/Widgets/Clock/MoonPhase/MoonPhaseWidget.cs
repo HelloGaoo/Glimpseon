@@ -81,8 +81,14 @@ public sealed class MoonPhaseWidget : WidgetCardBase
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
         _timer.Tick += (_, _) => Update();
-        Update();
-        ActualThemeVariantChanged += (_, _) => Update();
+        // 挂载时计算
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            if (ShouldApplyThemeChange())
+            {
+                Update();
+            }
+        };
         AppearanceChanged += Update;
     }
 
@@ -141,6 +147,17 @@ public sealed class MoonPhaseWidget : WidgetCardBase
 /// <summary>月相绘制 半圆与明暗界线椭圆布尔组合</summary>
 internal sealed class MoonPhaseView : Control
 {
+    private static readonly Color Lit = Color.Parse("#F3EAD0");
+    private static readonly Color ShadeDark = Color.Parse("#3B4048");
+    private static readonly Color ShadeLight = Color.Parse("#E2DED4");
+    private static readonly SolidColorBrush GlowDarkBrush = new(Lit, 0.07);
+    private static readonly SolidColorBrush GlowLightBrush = new(Lit, 0.12);
+    private static readonly SolidColorBrush ShadeDarkBrush = new(ShadeDark);
+    private static readonly SolidColorBrush ShadeLightBrush = new(ShadeLight);
+    private static readonly SolidColorBrush LitBrush = new(Lit);
+    private static readonly SolidColorBrush OutlineDarkBrush = new(Colors.White, 0.10);
+    private static readonly SolidColorBrush OutlineLightBrush = new(Colors.Black, 0.10);
+
     private double _phase;
     private bool _dark;
 
@@ -160,12 +177,10 @@ internal sealed class MoonPhaseView : Control
         }
         var radius = side / 2 - 4;
         var center = new Point(Bounds.Width / 2, Bounds.Height / 2);
-        var lit = Color.Parse("#F3EAD0");
-        var shade = _dark ? Color.Parse("#3B4048") : Color.Parse("#E2DED4");
 
-        context.DrawEllipse(new SolidColorBrush(lit, _dark ? 0.07 : 0.12), null,
+        context.DrawEllipse(_dark ? GlowDarkBrush : GlowLightBrush, null,
             center, radius + 3.5, radius + 3.5);
-        context.DrawEllipse(new SolidColorBrush(shade), null, center, radius, radius);
+        context.DrawEllipse(_dark ? ShadeDarkBrush : ShadeLightBrush, null, center, radius, radius);
 
         var cos = Math.Cos(2 * Math.PI * _phase);
         var termWidth = Math.Max(0.5, Math.Abs(cos) * radius);
@@ -180,10 +195,10 @@ internal sealed class MoonPhaseView : Control
         using (context.PushGeometryClip(new EllipseGeometry(
                    new Rect(center.X - radius, center.Y - radius, radius * 2, radius * 2))))
         {
-            context.DrawGeometry(new SolidColorBrush(lit), null, litGeometry);
+            context.DrawGeometry(LitBrush, null, litGeometry);
         }
         context.DrawEllipse(null,
-            new Pen(new SolidColorBrush(_dark ? Colors.White : Colors.Black, 0.10), 1),
+            new Pen(_dark ? OutlineDarkBrush : OutlineLightBrush, 1),
             center, radius, radius);
     }
 }

@@ -18,6 +18,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Fluid.Avalonia.Acrylic;
 using System.Text.Json;
@@ -30,6 +31,34 @@ namespace Glimpseon;
 
 internal static class GlimpseonMain
 {
+    internal static System.Diagnostics.Stopwatch? JankWatch { get; set; }
+
+    internal static long JankNow => JankWatch?.ElapsedMilliseconds ?? 0;
+
+    // 诊断开关
+    internal static bool JankTraceEnabled { get; } =
+        IsEnvTrue("GLIMPSEON_JANK") || Environment.GetEnvironmentVariable("GLIMPSEON_PERF_SCRIPT") == "1";
+
+    private static bool IsEnvTrue(string name)
+    {
+        var value = Environment.GetEnvironmentVariable(name);
+        return value == "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // 帧间隔采集
+    internal static readonly List<(long At, long Ms)> GapEvents = new();
+
+    internal static int JankGapThreshold { get; } =
+        int.TryParse(Environment.GetEnvironmentVariable("GLIMPSEON_JANK_GAP"), out var gap) && gap >= 16 ? gap : 40;
+
+    internal static void JankLog(string message)
+    {
+        if (JankTraceEnabled)
+        {
+            Log.Info(message);
+        }
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -73,6 +102,7 @@ internal static class GlimpseonMain
         try
         {
             var bootT0 = DateTime.Now;
+            StartupMetrics.Begin();
 
             Paths.EnsureDataDirs();
             Log.InitExceptionHooks();
@@ -104,6 +134,7 @@ internal static class GlimpseonMain
             var logMaxCount = Config.DebugMode.Value ? 3 : Config.LogMaxCount.Value;
             var logMaxDays = Config.DebugMode.Value ? 1 : Config.LogMaxDays.Value;
             Log.Configure(Config.DisableLog.Value, AppUtils.ToLogLevel(Config.LogVerbosity.Value), logMaxCount, logMaxDays);
+            StartupMetrics.Mark("logs");
             // 写日志路径指针 供崩溃接管进程定位本会话日志
             CrashHandler.WriteLogPointer();
 
@@ -112,6 +143,7 @@ internal static class GlimpseonMain
             AppUtils.InitTranslation();
             AppUtils.ApplyLanguageFromConfig();
             LanNotificationService.Initialize();
+            StartupMetrics.Mark("services");
 
             Common.ApplyAccentColor(Common.ParseAccentColor(Config.ThemeColor.Value));
 
@@ -164,51 +196,61 @@ internal static class GlimpseonMain
             await WaitForWindowCloseAsync(wizard);
         }
 
+        // 后台插件
+        var pluginTask = Task.Run(PluginService.InitializePlugins);
+        _ = Task.Run(() => NotificationCenter.Instance.SnapshotAll(8));
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                ScheduleStore.EnsureDefaults();
+            }
+            catch (Exception e)
+            {
+                Log.Warning($"[启动] 课表档案初始化失败: {e.Message}");
+            }
+        });
+
         // Splash
         var splash = new SplashWindow(Paths.Version, Paths.GetResourcePath(Constants.AppIcon));
         splash.Show();
         splash.SetProgress(0);
 
-        splash.UpdateStatus(AppUtils.Tr("splash.loading_translation"));
-        splash.SetProgress(15);
-
+        // 运行环境
         splash.UpdateStatus(AppUtils.Tr("splash.initializing_fonts"));
-        splash.SetProgress(30);
+        splash.SetProgress(3);
+        await YieldUiAsync();
         AppUtils.InitializeFonts();
-        await Task.Delay(60);
 
         splash.UpdateStatus(AppUtils.Tr("splash.cleaning_temp"));
-        splash.SetProgress(40);
+        splash.SetProgress(5);
+        await YieldUiAsync();
         _ = Task.Run(() => Downloader.CleanupTempDirectory());
-        await Task.Delay(60);
-
-        splash.UpdateStatus(AppUtils.Tr("splash.configuring_log"));
-        splash.SetProgress(45);
-        await Task.Delay(60);
 
         splash.UpdateStatus(AppUtils.Tr("splash.loading_config"));
-        splash.SetProgress(55);
-        await Task.Delay(60);
-
+        splash.SetProgress(7);
+        await YieldUiAsync();
         LogConfigSummary();
 
         // 取色须先于预览导出
         if (ThemeColorService.IsWallpaperSource)
         {
             splash.UpdateStatus(AppUtils.Tr("splash.extracting_theme"));
-            splash.SetProgress(57);
+            splash.SetProgress(9);
+            await YieldUiAsync();
             await ThemeColorService.EnsureStartupAsync();
-            await Task.Delay(60);
         }
+        splash.SetProgress(10);
+        await YieldUiAsync();
+        StartupMetrics.Mark("theme");
 
-        // 插件
+        // 插件后台
         splash.UpdateStatus(AppUtils.Tr("splash.loading_plugins"));
-        splash.SetProgress(60);
-        await Task.Delay(60);
-        // 通知中心 启动即载入历史
-        // 插件加载放后台
-        await Task.Run(PluginService.InitializePlugins);
+        splash.SetProgress(12);
+        await YieldUiAsync();
+        await pluginTask;
         StartPluginEventTicker();
+        StartupMetrics.Mark("plugins");
 
         // 自动化
         AutomationService.Initialize();
@@ -216,8 +258,10 @@ internal static class GlimpseonMain
         // 日更包
         DailyPack.Start();
         DailyLog.SeedToday();
+        splash.SetProgress(16);
+        await YieldUiAsync();
 
-        // 预览导出调试
+        // 预览导出
         var previewDump = Environment.GetEnvironmentVariable("GLIMPSEON_DUMP_PREVIEWS");
         if (string.IsNullOrWhiteSpace(previewDump)
             && File.Exists(Path.Combine(AppContext.BaseDirectory, "DUMP_PREVIEWS")))
@@ -230,8 +274,7 @@ internal static class GlimpseonMain
             var defs = (string.IsNullOrWhiteSpace(only)
                 ? BuiltinComponentDefinitions.All
                 : BuiltinComponentDefinitions.All.Where(d => d.Id == only)).ToArray();
-            var force = Environment.GetEnvironmentVariable("GLIMPSEON_DUMP_PREVIEWS_FORCE") is { } forceText
-                && (forceText == "1" || forceText.Equals("true", StringComparison.OrdinalIgnoreCase));
+            var force = IsEnvTrue("GLIMPSEON_DUMP_PREVIEWS_FORCE");
             var pending = ComponentPreviewRenderer.CountPending(previewDump, defs, force);
             if (pending == 0)
             {
@@ -239,13 +282,18 @@ internal static class GlimpseonMain
             }
             else
             {
-                splash.UpdateStatus(AppUtils.Tr("splash.exporting_previews"));
-                splash.SetProgress(65);
-                await Task.Delay(60);
+                splash.UpdateStatus(AppUtils.Tr("splash.exporting_previews", ("current", 0), ("total", defs.Length)));
+                await YieldUiAsync();
                 try
                 {
                     Log.Info($"[PREVIEW] 导出 {previewDump} 待更新 {pending}/{defs.Length}");
-                    var (exported, skipped) = await ComponentPreviewRenderer.DumpAllAsync(previewDump, defs, force);
+                    var (exported, skipped) = await ComponentPreviewRenderer.DumpAllAsync(previewDump, defs, force,
+                        async (processed, total) =>
+                        {
+                            splash.UpdateStatus(AppUtils.Tr("splash.exporting_previews", ("current", processed), ("total", total)));
+                            splash.SetProgress(16 + 24.0 * processed / Math.Max(1, total));
+                            await YieldUiAsync();
+                        });
                     Log.Info($"[PREVIEW] 导出完成 更新 {exported} 跳过 {skipped}");
                 }
                 catch (Exception e)
@@ -254,40 +302,231 @@ internal static class GlimpseonMain
                 }
             }
         }
+        splash.SetProgress(40);
+        await YieldUiAsync();
+        StartupMetrics.Mark("preview");
+
+        // 壁纸预解码
+        var preloadWallpaperPath = WallpaperService.GetActivePath();
+        Task<Bitmap?>? preloadBitmapTask = null;
+        if (preloadWallpaperPath is not null)
+        {
+            preloadBitmapTask = Task.Run<Bitmap?>(() =>
+            {
+                try
+                {
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    var bitmap = new Bitmap(preloadWallpaperPath);
+                    JankLog($"[JANK] 壁纸后台预解码 {watch.ElapsedMilliseconds}ms");
+                    return bitmap;
+                }
+                catch (Exception e)
+                {
+                    Log.Warning($"[PRELOAD] 壁纸预解码失败: {e.Message}");
+                    return null;
+                }
+            });
+        }
 
         // 主窗口
         splash.UpdateStatus(AppUtils.Tr("splash.creating_main_window"));
-        splash.SetProgress(70);
-        // 先刷新启动画面
-        await Task.Delay(60);
+        splash.SetProgress(42);
+        await YieldUiAsync();
+        async Task ReportMainAsync(string stage, int current, int total)
+        {
+            switch (stage)
+            {
+                case "shell":
+                    splash.SetProgress(current == 0 ? 44 : 47);
+                    break;
+                case "navigation":
+                    splash.SetProgress(current == 0 ? 47 : 50);
+                    break;
+                case "home_layout":
+                    splash.SetProgress(current == 0 ? 50 : 53);
+                    break;
+                case "home_widget":
+                    splash.UpdateStatus(AppUtils.Tr("splash.loading_components", ("current", current), ("total", total)));
+                    splash.SetProgress(53 + 28.0 * current / Math.Max(1, total));
+                    break;
+                case "home_visibility":
+                    splash.SetProgress(current == 0 ? 81 : 83);
+                    break;
+                case "timers":
+                    splash.SetProgress(current == 0 ? 83 : 87);
+                    break;
+                case "settings":
+                    splash.SetProgress(current == 0 ? 87 : 89);
+                    break;
+            }
+            await YieldUiAsync();
+        }
         var window = new MainWindow();
+        await window.InitializeAsync(ReportMainAsync);
+        StartupMetrics.Mark("main");
         Log.Info("创建主窗口 完成");
 
         // 预加载
         splash.UpdateStatus(AppUtils.Tr("splash.preloading"));
-        splash.SetProgress(75);
-        var preloadTask = PreloadWallpaperAsync(window);
+        splash.SetProgress(90);
+        await YieldUiAsync();
+
+        // 预建关于页
+        AboutView? startupAbout = null;
+        if (Config.AutoCheckUpdate.Value)
+        {
+            var aboutWatch = System.Diagnostics.Stopwatch.StartNew();
+            startupAbout = window.EnsureAboutView();
+            JankLog($"[JANK] EnsureAboutView(hidden) {aboutWatch.ElapsedMilliseconds}ms");
+        }
+
+        // 界面预热
+        var prewarmTask = ControlPrewarm.RunAsync(splash, window.EnsureDebugView());
+
+        var preloadTask = PreloadWallpaperAsync(window, preloadWallpaperPath, preloadBitmapTask);
         RegisterCacheRefreshers(window);
         AppUtils.CacheRefresher.Start();
         StorageMonitor.Start();
         ResourceMonitor.Start();
-        var finished = await Task.WhenAny(preloadTask, Task.Delay(600));
-        if (finished != preloadTask)
+        var startupTask = Task.WhenAll(preloadTask, prewarmTask);
+        var finished = await Task.WhenAny(startupTask, Task.Delay(1200));
+        if (finished != startupTask)
         {
-            Log.Warning($"预加载超时0.6s 转后台");
+            Log.Warning($"预加载超时1.2s 转后台");
         }
+        StartupMetrics.Mark("preload");
 
-        splash.SetProgress(95);
-        await Task.Delay(60);
+        splash.SetProgress(96);
+        await YieldUiAsync();
+        splash.UpdateStatus(AppUtils.Tr("splash.completing_startup"));
         splash.SetProgress(100);
-        await Task.Delay(100);
-        splash.Close();
+        // 预建悬浮球
+        FloatingBallWindow? floatingBall = null;
+        try
+        {
+            var floatWatch = System.Diagnostics.Stopwatch.StartNew();
+            floatingBall = new FloatingBallWindow();
+            JankLog($"[JANK] FloatingBall ctor(in splash) {floatWatch.ElapsedMilliseconds}ms");
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"悬浮球初始化失败: {e.Message}");
+        }
+        // 预热模式
+        var prewarmMode = (Environment.GetEnvironmentVariable("GLIMPSEON_PREWARM") ?? "").Trim().ToLowerInvariant();
+        var directShow = prewarmMode is "direct" or "none" or "off";
+        if (directShow)
+        {
+            await splash.WaitForProgressAsync(100);
+            await YieldUiAsync();
+            splash.Close();
+        }
+        StartupMetrics.Mark("done");
         Log.Info($"总启动耗时{(DateTime.Now - bootT0).TotalSeconds:F2}s");
 
-        if (Config.AutoCheckUpdate.Value)
+        var jankWatch = new System.Diagnostics.Stopwatch();
+        JankWatch = jankWatch;
+        jankWatch.Start();
+        if (JankTraceEnabled)
         {
-            window.AboutView.CheckUpdateAuto();
+            JankLog($"[JANK] ShowStart tick={Environment.TickCount64}");
+            var lastTick = 0L;
+            var jankTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
+            jankTimer.Tick += (_, _) =>
+            {
+                var now = jankWatch.ElapsedMilliseconds;
+                if (lastTick > 0 && now - lastTick > JankGapThreshold)
+                {
+                    GapEvents.Add((now, now - lastTick));
+                    JankLog($"[JANK] frame gap {now - lastTick}ms at t={now}");
+                }
+                lastTick = now;
+                if (now > (PerfScript.Enabled ? PerfScript.MaxRunMs : 45000))
+                {
+                    jankTimer.Stop();
+                }
+            };
+            window.Opened += (_, _) => JankLog($"[JANK] MainWindow.Opened t={jankWatch.ElapsedMilliseconds}");
+            var homeLoadedForRaf = false;
+            var rafRequested = false;
+            window.HomeView.Loaded += (_, _) =>
+            {
+                homeLoadedForRaf = true;
+                JankLog($"[JANK] HomeLoaded(t) t={jankWatch.ElapsedMilliseconds}");
+            };
+            window.HomeView.LayoutUpdated += (_, _) =>
+            {
+                if (homeLoadedForRaf && !rafRequested)
+                {
+                    rafRequested = true;
+                    JankLog($"[JANK] requestRafAfterLayout t={jankWatch.ElapsedMilliseconds}");
+                    window.RequestAnimationFrame(_ => JankLog($"[JANK] rafFired t={jankWatch.ElapsedMilliseconds}"));
+                }
+            };
+            jankTimer.Start();
         }
+        var showWatch = System.Diagnostics.Stopwatch.StartNew();
+        var primary = window.Screens.Primary;
+        var wa = primary?.WorkingArea ?? new PixelRect(0, 0, 1920, 1032);
+        var sc = primary?.Scaling ?? 1;
+        if (!directShow)
+        {
+            // 离屏预热
+            var maxRight = window.Screens.All.Count > 0 ? window.Screens.All.Max(s => s.Bounds.Right) : wa.Right;
+            var offscreen = new PixelPoint(maxRight + 200, wa.Y);
+            window.ShowActivated = false;
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.WindowState = WindowState.Normal;
+            window.Width = Math.Round(wa.Width / sc);
+            window.Height = Math.Round(wa.Height / sc);
+            window.Show();
+            window.Position = offscreen;
+            JankLog($"[JANK] Offscreen show {showWatch.ElapsedMilliseconds}ms t={jankWatch.ElapsedMilliseconds} cs={window.ClientSize} pos={window.Position}");
+            window.SwitchToHome();
+            var warmTask = WaitForRenderSettledAsync(window, 6);
+            if (await Task.WhenAny(warmTask, Task.Delay(4000)) != warmTask)
+            {
+                Log.Warning("离屏预热超时 继续显示");
+            }
+            JankLog($"[JANK] Offscreen settled t={jankWatch.ElapsedMilliseconds} cs={window.ClientSize} pos={window.Position}");
+            var revealWatch = System.Diagnostics.Stopwatch.StartNew();
+            // 移入屏幕
+            var inset = (int)Math.Round(8 * sc);
+            window.Position = new PixelPoint(wa.X - inset, wa.Y - inset);
+            await WaitForRenderSettledAsync(window, 4);
+            await splash.WaitForProgressAsync(100);
+            await YieldUiAsync();
+            window.ShowActivated = true;
+            window.Activate();
+            JankLog($"[JANK] Offscreen reveal {revealWatch.ElapsedMilliseconds}ms t={jankWatch.ElapsedMilliseconds} cs={window.ClientSize} fs={window.FrameSize} pos={window.Position}");
+            splash.Close();
+            showWatch = revealWatch;
+            // 转最大化
+            DispatcherTimer.RunOnce(() =>
+            {
+                try
+                {
+                    if (!window.IsVisible)
+                    {
+                        return;
+                    }
+                    var maxWatch = System.Diagnostics.Stopwatch.StartNew();
+                    window.WindowState = WindowState.Maximized;
+                    JankLog($"[JANK] Maximize after reveal {maxWatch.ElapsedMilliseconds}ms t={jankWatch.ElapsedMilliseconds} cs={window.ClientSize} fs={window.FrameSize} pos={window.Position}");
+                }
+                catch (Exception e)
+                {
+                    Log.Warning($"最大化失败: {e.Message}");
+                }
+            }, TimeSpan.FromMilliseconds(700));
+        }
+        else
+        {
+            window.Show();
+            window.WindowState = WindowState.Maximized;
+            window.SwitchToHome();
+        }
+        JankLog($"[JANK] Show+layout {showWatch.ElapsedMilliseconds}ms t={jankWatch.ElapsedMilliseconds} screen={window.Screens.Primary?.Bounds} wa={window.Screens.Primary?.WorkingArea} scale={window.Screens.Primary?.Scaling} rs={window.RenderScaling} cs={window.ClientSize} fs={window.FrameSize} pos={window.Position}");
 
         // --navtest 导航自测
         if (Environment.GetCommandLineArgs().Contains("--navtest"))
@@ -295,9 +534,26 @@ internal static class GlimpseonMain
             _ = window.RunNavTestAsync();
         }
 
-        window.Show();
-        window.WindowState = WindowState.Maximized;
-        window.SwitchToHome();
+        // 延后托盘
+        DispatcherTimer.RunOnce(() => window.InitTrayAfterShow(), TimeSpan.FromMilliseconds(1500));
+
+        // 延后更新
+        if (startupAbout is not null)
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                try
+                {
+                    var aboutWatch = System.Diagnostics.Stopwatch.StartNew();
+                    startupAbout.CheckUpdateAuto();
+                    JankLog($"[JANK] CheckUpdateAuto {aboutWatch.ElapsedMilliseconds}ms t={jankWatch.ElapsedMilliseconds}");
+                }
+                catch (Exception e)
+                {
+                    Log.Warning($"检查更新失败: {e.Message}");
+                }
+            }, TimeSpan.FromSeconds(2.5));
+        }
 
         // 直达设置页
         var startPage = Environment.GetCommandLineArgs().Contains("--settings")
@@ -305,21 +561,58 @@ internal static class GlimpseonMain
             : Environment.GetEnvironmentVariable("GLIMPSEON_START_PAGE");
         if (!string.IsNullOrWhiteSpace(startPage))
         {
-            var settings = window.OpenSettingsWindow();
-            settings.ShowPage(startPage);
-            var pluginId = Environment.GetEnvironmentVariable("GLIMPSEON_START_PLUGIN");
-            if (!string.IsNullOrWhiteSpace(pluginId))
+            if (startPage.Equals("debug", StringComparison.OrdinalIgnoreCase))
             {
-                settings.ShowInstalledPlugin(pluginId);
+                if (Config.DebugMode.Value)
+                {
+                    // 等待导航
+                    Dispatcher.UIThread.Post(window.SwitchToDebug, DispatcherPriority.Background);
+                }
+                else
+                {
+                    Log.Warning("调试页需开启调试模式");
+                }
+            }
+            else
+            {
+                var settings = window.OpenSettingsWindow();
+                settings.ShowPage(startPage);
+                var pluginId = Environment.GetEnvironmentVariable("GLIMPSEON_START_PLUGIN");
+                if (!string.IsNullOrWhiteSpace(pluginId))
+                {
+                    settings.ShowInstalledPlugin(pluginId);
+                }
             }
         }
 
-        new FloatingBallWindow().Show();
+        // 延后悬浮球
+        if (floatingBall is not null)
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                try
+                {
+                    var floatWatch = System.Diagnostics.Stopwatch.StartNew();
+                    floatingBall.Show();
+                    JankLog($"[JANK] FloatingBall.Show {floatWatch.ElapsedMilliseconds}ms t={jankWatch.ElapsedMilliseconds}");
+                }
+                catch (Exception e)
+                {
+                    Log.Warning($"悬浮球初始化失败: {e.Message}");
+                }
+            }, TimeSpan.FromSeconds(3.2));
+        }
 
+        var autoWatch = System.Diagnostics.Stopwatch.StartNew();
         AppUtils.SyncAutostartCfg();
+        JankLog($"[JANK] SyncAutostartCfg {autoWatch.ElapsedMilliseconds}ms t={jankWatch.ElapsedMilliseconds}");
 
         lifetime.ShutdownMode = ShutdownMode.OnMainWindowClose;
         lifetime.MainWindow = window;
+        if (PerfScript.Enabled)
+        {
+            _ = PerfScript.RunAsync(window);
+        }
         }
         catch (Exception e)
         {
@@ -327,6 +620,35 @@ internal static class GlimpseonMain
             Native.ShowMessageBox($"{e.GetType().Name}: {e.Message}\n\n详见 data/log/ 日志", "Glimpseon 启动失败");
             lifetime.Shutdown(1);
         }
+    }
+
+    private static async Task WaitForRenderSettledAsync(MainWindow window, int ticks)
+    {
+        if (!window.HomeView.IsLoaded)
+        {
+            var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnLoaded(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+            {
+                window.HomeView.Loaded -= OnLoaded;
+                loaded.TrySetResult();
+            }
+            window.HomeView.Loaded += OnLoaded;
+            await loaded.Task;
+        }
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var count = 0;
+        var timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
+        timer.Tick += (_, _) =>
+        {
+            if (++count < ticks)
+            {
+                return;
+            }
+            timer.Stop();
+            tcs.TrySetResult();
+        };
+        timer.Start();
+        await tcs.Task;
     }
 
     // 启动期应用主题
@@ -450,7 +772,7 @@ internal static class GlimpseonMain
         Log.Info($"自动配置 空闲开={Config.AutoOpenOnIdle.Value} 空闲={Config.IdleMinutes.Value} 检查更新={Config.AutoCheckUpdate.Value}");
     }
 
-    private static async Task PreloadWallpaperAsync(MainWindow window)
+    private static async Task PreloadWallpaperAsync(MainWindow window, string? predecodedPath, Task<Bitmap?>? predecodedTask)
     {
         try
         {
@@ -474,6 +796,7 @@ internal static class GlimpseonMain
 
         await Task.Run(async () =>
         {
+            Bitmap? predecoded = null;
             try
             {
                 var path = WallpaperService.GetActivePath();
@@ -482,20 +805,59 @@ internal static class GlimpseonMain
                     Log.Warning("[PRELOAD] 无可用壁纸");
                     return;
                 }
+                if (predecodedTask is not null)
+                {
+                    try
+                    {
+                        predecoded = await predecodedTask;
+                    }
+                    catch (Exception e)
+                    {
+                        Log.Warning($"[PRELOAD] 壁纸预解码异常: {e.Message}");
+                    }
+                    if (predecoded is not null && !string.Equals(path, predecodedPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        predecoded.Dispose();
+                        predecoded = null;
+                    }
+                }
                 Log.Info($"[PRELOAD] 壁纸预取 {path}");
-                await Dispatcher.UIThread.InvokeAsync(() => ApplyWallpaperPreload(window, path));
+                var bitmap = predecoded;
+                predecoded = null;
+                await Dispatcher.UIThread.InvokeAsync(async () => await ApplyWallpaperPreloadAsync(window, path, bitmap));
             }
             catch (Exception e)
             {
+                predecoded?.Dispose();
                 Log.Error($"[PRELOAD] {e.Message}");
             }
         });
     }
 
-    private static void ApplyWallpaperPreload(MainWindow window, string path)
+    private static async Task ApplyWallpaperPreloadAsync(MainWindow window, string path, Bitmap? predecoded)
     {
-        window.HomeView.SetWallpaper(path);
-        window.WallpaperView.NotifyWallpaperFetched(path, AppUtils.Tr("wallpaper.source_cache"));
+        if (predecoded is not null)
+        {
+            window.HomeView.SetWallpaperPreloaded(path, predecoded);
+        }
+        else
+        {
+            await window.HomeView.SetWallpaperAsync(path);
+        }
+        window.WallpaperView?.NotifyWallpaperFetched(path, AppUtils.Tr("wallpaper.source_cache"));
+    }
+
+    private static async Task ApplyWallpaperFromCacheAsync(MainWindow window, string path, string source)
+    {
+        try
+        {
+            await window.HomeView.SetWallpaperAsync(path);
+            window.WallpaperView?.NotifyWallpaperFetched(path, source);
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[PRELOAD] 壁纸应用失败: {e.Message}");
+        }
     }
 
     // 缓存
@@ -546,8 +908,7 @@ internal static class GlimpseonMain
                 if (data is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("path", out var p) && p.GetString() is { } path)
                 {
                     var source = root.TryGetProperty("source", out var sEl) ? sEl.GetString() ?? "" : "";
-                    window.HomeView.SetWallpaper(path);
-                    window.WallpaperView.NotifyWallpaperFetched(path, source);
+                    _ = ApplyWallpaperFromCacheAsync(window, path, source);
                     if (Config.AutoSyncToDesktop.Value)
                     {
                         _ = Task.Run(() => WallpaperService.SetDesktop(path));
@@ -562,6 +923,11 @@ internal static class GlimpseonMain
         Config.PoetryApiUrl.ValueChanged += _ => AppUtils.CacheRefresher.Invalidate("poetry");
         Config.WallpaperApi.ValueChanged += _ => AppUtils.CacheRefresher.Invalidate("wallpaper");
         Config.AutoGetInterval.ValueChanged += _ => AppUtils.CacheRefresher.Invalidate("wallpaper");
+    }
+
+    private static async Task YieldUiAsync()
+    {
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
     }
 
     private static async Task WaitForWindowCloseAsync(Window window)
