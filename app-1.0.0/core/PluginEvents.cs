@@ -18,21 +18,6 @@ using System.Text.Json;
 
 namespace Glimpseon.Core;
 
-public enum PluginClassPhase
-{
-    AfterSchool,
-    Class,
-    Break,
-}
-
-public sealed record PluginClassState
-{
-    public PluginClassPhase Phase { get; init; }
-    public ScheduleRow? Current { get; init; }
-    public ScheduleRow? Next { get; init; }
-    public int BreakRemainingSeconds { get; init; }
-}
-
 internal sealed class PluginSubscription
 {
     public required string PluginId { get; init; }

@@ -77,6 +77,15 @@ public partial class ScheduleWindow : GlimpseonWindow, IWeekScheduleHost
     private void QueueSubjectSave() => PulseTimer(ref _subjectSaveDebounce, TimeSpan.FromMilliseconds(250), (_, _) => _subject.Save());
     private void QueueRosterSave() => PulseTimer(ref _rosterSaveDebounce, TimeSpan.FromMilliseconds(250), (_, _) => _roster.Save());
 
+    // 历史与备份
+    private readonly ScheduleHistory _history = new(40);
+    private bool _historySuppress;
+    private bool _historyCommitPosted;
+    private bool _windowClosed;
+    private string _historyMaster = "";
+    private Button? _undoButton;
+    private Button? _redoButton;
+
     private readonly Dictionary<string, Control> _pages = new();
     private FAFrame? _navFrame;
     private string _currentTag = "course";
@@ -558,16 +567,310 @@ public partial class ScheduleWindow : GlimpseonWindow, IWeekScheduleHost
         _profileButton = openBtn;
         ProfileToolbar.Children.Add(openBtn);
 
+        var undoBtn = MakeTextToolButton(FAIcons.IconCenter(FASymbol.Undo, 13), Tr("schedule.undo"), OnUndo);
+        _undoButton = undoBtn;
+        ToolTip.SetTip(undoBtn, Tr("schedule.undo"));
+        ProfileToolbar.Children.Add(undoBtn);
+
+        var redoBtn = MakeTextToolButton(FAIcons.IconCenter(FASymbol.Redo, 13), Tr("schedule.redo"), OnRedo);
+        _redoButton = redoBtn;
+        ToolTip.SetTip(redoBtn, Tr("schedule.redo"));
+        ProfileToolbar.Children.Add(redoBtn);
+
         var saveBtn = MakeTextToolButton(FAIcons.GlyphCenter(AppIcons.Save, 13), Tr("schedule.profile_save"), SaveAllDocs);
         ToolTip.SetTip(saveBtn, Tr("schedule.profile_save_tip"));
         ProfileToolbar.Children.Add(saveBtn);
 
         var ioBtn = MakeTextToolButton(FAIcons.IconCenter(FASymbol.Download, 13), Tr("schedule.profile_io"), () => { });
-        ioBtn.Flyout = MakeMenu(
-            (FAIcons.IconCenter(FASymbol.Download, 14), Tr("schedule.profile_import"), OnImportMaster),
-            (FAIcons.IconCenter(FASymbol.Save, 14), Tr("schedule.profile_export"), () => ExportMaster(_master.Name)),
-            (FAIcons.IconCenter(FASymbol.Folder, 14), Tr("schedule.open_folder"), OnOpenFolder));
+        ioBtn.Flyout = BuildProfileIoMenu();
         ProfileToolbar.Children.Add(ioBtn);
+        UpdateHistoryButtons();
+    }
+
+    // 导入导出与备份
+    private MenuFlyout BuildProfileIoMenu()
+    {
+        var menu = new MenuFlyout();
+        var import = new MenuItem { Header = Tr("schedule.profile_import"), Icon = FAIcons.Icon(FASymbol.Import, 14) };
+        import.Click += (_, _) => OnImportMaster();
+        menu.Items.Add(import);
+        var export = new MenuItem { Header = Tr("schedule.profile_export"), Icon = FAIcons.Icon(FASymbol.Save, 14) };
+        export.Click += (_, _) => ExportMaster(_master.Name);
+        menu.Items.Add(export);
+        menu.Items.Add(new Separator());
+
+        var backupNow = new MenuItem { Header = Tr("schedule.backup_now"), Icon = FAIcons.Icon(FASymbol.Save, 14) };
+        backupNow.Click += (_, _) => OnBackupNow();
+        menu.Items.Add(backupNow);
+        var restore = new MenuItem { Header = Tr("schedule.backup_restore"), Icon = FAIcons.Icon(FASymbol.Refresh, 14) };
+        menu.Opening += (_, _) => FillRestoreBackupMenu(restore);
+        menu.Items.Add(restore);
+        var backupDir = new MenuItem { Header = Tr("schedule.open_backup_dir"), Icon = FAIcons.Icon(FASymbol.Folder, 14) };
+        backupDir.Click += (_, _) => OnOpenBackupFolder();
+        menu.Items.Add(backupDir);
+        menu.Items.Add(new Separator());
+
+        var folder = new MenuItem { Header = Tr("schedule.open_folder"), Icon = FAIcons.Icon(FASymbol.Folder, 14) };
+        folder.Click += (_, _) => OnOpenFolder();
+        menu.Items.Add(folder);
+        return menu;
+    }
+
+    private void FillRestoreBackupMenu(MenuItem root)
+    {
+        root.Items.Clear();
+        var backups = ScheduleBackupService.ListBackups();
+        if (backups.Count == 0)
+        {
+            root.Items.Add(new MenuItem
+            {
+                Header = Tr("schedule.backup_none"),
+                IsEnabled = false,
+                FontSize = ScheduleTypography.Body,
+            });
+            return;
+        }
+        foreach (var info in backups.Take(10))
+        {
+            var header = $"{info.CreatedAt:MM-dd HH:mm} · {info.Master} · {BackupReasonLabel(info.Reason)}";
+            var item = new MenuItem { Header = header, FontSize = ScheduleTypography.Body };
+            item.Click += (_, _) => RestoreFromBackup(info);
+            root.Items.Add(item);
+        }
+    }
+
+    private static string BackupReasonLabel(string reason) => reason switch
+    {
+        ScheduleBackupService.ReasonAuto => Tr("schedule.backup_reason_auto"),
+        ScheduleBackupService.ReasonManual => Tr("schedule.backup_reason_manual"),
+        _ => reason,
+    };
+
+    private void OnBackupNow()
+    {
+        try
+        {
+            SaveAllDocs();
+            var path = ScheduleBackupService.CreateBackup(_master, ScheduleBackupService.ReasonManual);
+            Notify(Tr("schedule.backup_done", ("name", Path.GetFileName(path))));
+            Log.Info($"[课表窗口] 手动备份完成: {path}");
+        }
+        catch (Exception e)
+        {
+            Log.Error($"[课表窗口] 手动备份失败: {e.Message}");
+            Notify($"{Tr("schedule.backup_failed")}: {e.Message}", FAInfoBarSeverity.Error);
+        }
+    }
+
+    private async void RestoreFromBackup(ScheduleBackupInfo info)
+    {
+        if (OwnerWindow is null)
+        {
+            return;
+        }
+        try
+        {
+            if (!await Common.Confirm(OwnerWindow, Tr("schedule.backup_restore_title"),
+                    Tr("schedule.backup_restore_ask",
+                        ("name", info.Master),
+                        ("time", info.CreatedAt.ToString("yyyy-MM-dd HH:mm:ss")))))
+            {
+                return;
+            }
+            var restored = ScheduleBackupService.RestoreBackup(info.Path);
+            RefreshProfileList();
+            Notify(Tr("schedule.backup_restored", ("name", restored.Name)));
+            Log.Info($"[课表窗口] 已从备份恢复: {info.Path} -> {restored.Name}");
+        }
+        catch (Exception e)
+        {
+            Log.Error($"[课表窗口] 恢复备份失败: {e.Message}");
+            Notify($"{Tr("schedule.backup_restore_failed")}: {e.Message}", FAInfoBarSeverity.Error);
+        }
+    }
+
+    private void OnOpenBackupFolder()
+    {
+        Directory.CreateDirectory(ScheduleBackupService.BackupDir);
+        Process.Start(new ProcessStartInfo { FileName = ScheduleBackupService.BackupDir, UseShellExecute = true });
+    }
+
+    // 历史基线
+
+    private void SyncHistoryBaseline()
+    {
+        if (_master.Name == _historyMaster)
+        {
+            return;
+        }
+        _history.Reset(ScheduleSnapshots.Capture(_master.Name));
+        _historyMaster = _master.Name;
+        UpdateHistoryButtons();
+    }
+
+    private void OnProfileWritten(string path)
+    {
+        if (_historySuppress)
+        {
+            return;
+        }
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => OnProfileWritten(path));
+            return;
+        }
+        var root = Paths.DataProfile.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        var backupRoot = ScheduleBackupService.BackupDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (path.StartsWith(backupRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        if (_historyCommitPosted)
+        {
+            return;
+        }
+        _historyCommitPosted = true;
+        // 单次操作落盘批次 一步快照
+        Dispatcher.UIThread.Post(() =>
+        {
+            _historyCommitPosted = false;
+            if (!_windowClosed)
+            {
+                CommitHistoryFromDisk();
+            }
+        }, DispatcherPriority.Normal);
+    }
+
+    private void CommitHistoryFromDisk()
+    {
+        if (_historySuppress || _master.Name.Length == 0)
+        {
+            return;
+        }
+        try
+        {
+            var snapshot = ScheduleSnapshots.Capture(_master.Name);
+            if (_historyMaster != _master.Name)
+            {
+                _history.Reset(snapshot);
+                _historyMaster = _master.Name;
+                UpdateHistoryButtons();
+                return;
+            }
+            if (!_history.Commit(snapshot))
+            {
+                return;
+            }
+            UpdateHistoryButtons();
+            TryAutoBackup();
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[课表窗口] 历史记录失败: {e.Message}");
+        }
+    }
+
+    private void TryAutoBackup()
+    {
+        try
+        {
+            var masterPath = ScheduleStore.MasterPath(_master.Name);
+            if (!File.Exists(masterPath))
+            {
+                return;
+            }
+            var master = ScheduleProfile.Load(masterPath);
+            var previous = _historySuppress;
+            _historySuppress = true;
+            try
+            {
+                var path = ScheduleBackupService.AutoBackupIfDue(master);
+                if (path is not null)
+                {
+                    Log.Info($"[课表窗口] 自动备份完成: {path}");
+                }
+            }
+            finally
+            {
+                _historySuppress = previous;
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Warning($"[课表窗口] 自动备份失败: {e.Message}");
+        }
+    }
+
+    private void UpdateHistoryButtons()
+    {
+        if (_undoButton is not null)
+        {
+            _undoButton.IsEnabled = _history.CanUndo;
+        }
+        if (_redoButton is not null)
+        {
+            _redoButton.IsEnabled = _history.CanRedo;
+        }
+    }
+
+    private void OnUndo()
+    {
+        CommitHistoryFromDisk();
+        var snapshot = _history.Undo();
+        if (snapshot is null)
+        {
+            UpdateHistoryButtons();
+            return;
+        }
+        RestoreHistorySnapshot(snapshot, "schedule.undo");
+    }
+
+    private void OnRedo()
+    {
+        var snapshot = _history.Redo();
+        if (snapshot is null)
+        {
+            UpdateHistoryButtons();
+            return;
+        }
+        RestoreHistorySnapshot(snapshot, "schedule.redo");
+    }
+
+    private void RestoreHistorySnapshot(ScheduleSnapshot snapshot, string labelKey)
+    {
+        var previous = _historySuppress;
+        _historySuppress = true;
+        try
+        {
+            ScheduleSnapshots.Restore(snapshot);
+            LoadActive();
+        }
+        catch (Exception e)
+        {
+            Log.Error($"[课表窗口] {Tr(labelKey)}失败: {e.Message}");
+            Notify($"{Tr(labelKey)}: {e.Message}", FAInfoBarSeverity.Error);
+        }
+        finally
+        {
+            _historySuppress = previous;
+        }
+        RefreshAllPages();
+        RefreshProfileList();
+        RefreshSubProfileButtons();
+        UpdateHistoryButtons();
+        Log.Info($"[课表窗口] {Tr(labelKey)} 档案={_master.Name} 剩余撤销={_history.UndoCount} 重做={_history.RedoCount}");
+    }
+
+    private void OnWindowClosed(object? sender, EventArgs e)
+    {
+        _windowClosed = true;
+        ScheduleStore.Written -= OnProfileWritten;
+        CommitHistoryFromDisk();
+        TryAutoBackup();
     }
 
     private Flyout BuildProfileFlyout()
@@ -884,6 +1187,8 @@ public partial class ScheduleWindow : GlimpseonWindow, IWeekScheduleHost
         VersionText.Text = Paths.Version;
 
         SetNavLabels();
+        ScheduleStore.Written += OnProfileWritten;
+        Closed += OnWindowClosed;
         LoadActive();
         AddHandler(InputElement.PointerMovedEvent, OnBlockMoved, RoutingStrategies.Tunnel, true);
         AddHandler(InputElement.PointerReleasedEvent, OnBlockReleased, RoutingStrategies.Tunnel, true);
@@ -983,6 +1288,7 @@ public partial class ScheduleWindow : GlimpseonWindow, IWeekScheduleHost
         _roster = RosterDoc.LoadOrDefault(_master.Roster);
         _courseViewMonday = TimetableResolver.MondayOf(DateOnly.FromDateTime(AppUtils.PreciseNow()));
         Log.Info($"[课表窗口] 切到总档案: {_master.Name} 来源={Config.ProfileSource.Value} 课表={_master.Course} 时间表={_master.Timetable} 值周表={_master.Duty} 学科={_master.Subject} 花名册={_master.Roster}");
+        SyncHistoryBaseline();
     }
 
     /// <summary>同步开学日期</summary>
@@ -1205,6 +1511,7 @@ public partial class ScheduleWindow : GlimpseonWindow, IWeekScheduleHost
             VerticalContentAlignment = VerticalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        btn.Classes.Add("ghost");
         btn.Click += (_, _) => onClick();
         return btn;
     }
@@ -1224,6 +1531,7 @@ public partial class ScheduleWindow : GlimpseonWindow, IWeekScheduleHost
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
         };
+        btn.Classes.Add("ghost");
         ToolTip.SetTip(btn, tip);
         btn.Click += (_, _) => onClick();
         return btn;

@@ -116,8 +116,6 @@ public static class ScheduleMark
     public const string Holiday = "holiday";
 }
 
-public sealed record ScheduleRow(string Subject, string Teacher, string StartTime, string EndTime, int Index, bool IsCurrent, bool IsBreak, string BreakName, string? Mark = null);
-
 internal sealed record CiTimeSlot(TimeOnly StartTime, TimeOnly EndTime, int TimeType, string BreakName);
 
 internal sealed record CiDayPlan(int WeekDay, string Name, List<string> ClassIds, string LayoutId);

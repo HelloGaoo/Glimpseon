@@ -103,8 +103,13 @@ public static class AppUtils
     {
         try
         {
-            var text = await Http.GetStringAsync(url);
+            var text = await HttpResilience.GetStringAsync(url);
             return JsonSerializer.Deserialize<JsonElement>(text);
+        }
+        catch (CircuitOpenException e)
+        {
+            Log.Debug($"HTTP 熔断跳过 {url}: {e.Message}");
+            return null;
         }
         catch (Exception e)
         {
@@ -676,7 +681,9 @@ public static class AppUtils
             public Func<bool>? AutoEnabled = null;       
             public required Func<Task<JsonElement?>> Fetch;   
             public Action<JsonElement?>? Apply;            
-            public bool SkipSave;                        
+            public bool SkipSave;
+            internal int Failures;
+            internal long RetryAfterTick;
         }
 
         private static readonly object Lock = new();
@@ -811,12 +818,19 @@ public static class AppUtils
                     return;
                 }
 
+                if (!force && entry.RetryAfterTick > Environment.TickCount64)
+                {
+                    return;
+                }
                 var data = await entry.Fetch();
                 if (data is null)
                 {
-                    Log.Warning($"[缓存] {entry.Name} 获取失败 保留旧缓存");
+                    DeferRetry(entry);
+                    Log.Warning($"[缓存] {entry.Name} 获取失败 保留旧缓存 {(entry.RetryAfterTick - Environment.TickCount64) / 1000}s 后重试");
                     return;
                 }
+                entry.Failures = 0;
+                entry.RetryAfterTick = 0;
                 if (!entry.SkipSave)
                 {
                     SaveCache(entry.Name, data.Value, entry.Interval());
@@ -826,8 +840,17 @@ public static class AppUtils
             }
             catch (Exception e)
             {
+                DeferRetry(entry);
                 Log.Error($"[缓存] {entry.Name} 刷新失败: {e.Message}");
             }
+        }
+
+        // 失败退避
+        private static void DeferRetry(Entry entry)
+        {
+            var wait = RetryBackoff.Delay(entry.Failures, TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(5), 0.2, Random.Shared.NextDouble());
+            entry.Failures = Math.Min(entry.Failures + 1, 16);
+            entry.RetryAfterTick = Environment.TickCount64 + (long)wait.TotalMilliseconds;
         }
 
         private static void ApplyOnUiThread(Entry entry, JsonElement? data)

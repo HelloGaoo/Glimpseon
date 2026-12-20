@@ -11,7 +11,7 @@
 
   <ItemGroup>
     <Compile Include="Plugin.cs" />
-    <ProjectReference Include="..\..\app-1.0.0\GlimpseonMain.csproj">
+    <ProjectReference Include="..\..\sdk\Glimpseon.Sdk\Glimpseon.Sdk.csproj">
       <Private>false</Private>
     </ProjectReference>
   </ItemGroup>

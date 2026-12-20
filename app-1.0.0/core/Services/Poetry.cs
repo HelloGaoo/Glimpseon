@@ -23,13 +23,24 @@ public static class PoetryService
 {
     private static string Fallback => AppUtils.Tr("poetry.default");
 
+    // 短超时 独立熔断
+    private static readonly HttpResilienceOptions Options = new()
+    {
+        MaxAttempts = 2,
+        AttemptTimeout = TimeSpan.FromSeconds(4),
+        BaseDelay = TimeSpan.FromMilliseconds(500),
+        MaxDelay = TimeSpan.FromSeconds(2),
+        BreakerThreshold = 2,
+        BreakerOpenDuration = TimeSpan.FromMinutes(2),
+    };
+
     public static async Task<string?> GetPoetryAsync(string? apiUrl = null)
     {
         apiUrl ??= Config.PoetryApiUrl.Value;
         try
         {
             Log.Debug($"一言 api {apiUrl}");
-            var text = (await AppUtils.Http.GetStringAsync(apiUrl)).Trim();
+            var text = (await HttpResilience.GetStringAsync(apiUrl, Options)).Trim();
             if (string.IsNullOrEmpty(text))
             {
                 Log.Warning("一言 返回空内容");
@@ -54,9 +65,14 @@ public static class PoetryService
             Log.Debug($"一言返回非 json 文本 长度 {text.Length}");
             return text;
         }
+        catch (CircuitOpenException e)
+        {
+            Log.Debug($"一言熔断跳过: {e.Message}");
+            return null;
+        }
         catch (Exception e)
         {
-            Log.Error($"获取一言失败 {e.Message}");
+            Log.Warning($"获取一言失败 {e.Message}");
             return null;
         }
     }

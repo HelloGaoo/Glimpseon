@@ -14,7 +14,7 @@ Glimpseon 测试插件
 | --------------------- | ------------------------- |
 | `SamplePlugin.cs`     | 插件入口，继承 `GlimpseonPlugin` |
 | `manifest.json`       | 插件清单，字段见下                 |
-| `PluginSample.csproj` | 项目文件，输出插件程序集              |
+| `PluginSample.csproj` | 项目文件，引用 `sdk/Glimpseon.Sdk` |
 
 ## manifest.json
 
@@ -22,18 +22,18 @@ Glimpseon 测试插件
 {
   "id": "com.example.sample",
   "name": "示例插件",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "HelloGaoo",
   "description": "演示插件",
   "entrance": "PluginSample.dll",
-  "apiVersion": 1,
+  "apiVersion": 2,
   "readme": "README.md"
 }
 ```
 
 - `id`：反向域名、全小写，安装目录名必须与之一致
 - `entrance`：入口程序集（相对插件目录）
-- `apiVersion`：宿主 API 版本，当前为 `1`
+- `apiVersion`：宿主 API 版本，当前为 `2`
 - `icon` / `readme`：可选的图标与说明文件，相对插件目录，也可填 http 地址
 
 ## 打包

@@ -46,4 +46,12 @@
     <AvaloniaResource Include="Assets\font\**\*.ttf" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\sdk\Glimpseon.Sdk\Glimpseon.Sdk.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Glimpseon.Tests" />
+  </ItemGroup>
+
 </Project>

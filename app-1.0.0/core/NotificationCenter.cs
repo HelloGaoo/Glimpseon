@@ -21,46 +21,6 @@ using Avalonia.Threading;
 
 namespace Glimpseon.Core;
 
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum NotificationPriority
-{
-    Low,
-    Normal,
-    High,
-    Emergency,
-}
-
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum NotificationSeverity
-{
-    Info,
-    Success,
-    Warning,
-    Error,
-    Critical,
-}
-
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum NotificationSpeakPolicy
-{
-    None,
-    Once,
-}
-
-// 槽位
-public sealed class NotificationSlots
-{
-    public string Headline { get; init; } = "";
-    public string Subline { get; init; } = "";
-    public NotificationMetric? Metric { get; init; }
-    public List<NotificationFact> Facts { get; init; } = [];
-    public string Instruction { get; init; } = "";
-}
-
-public sealed record NotificationMetric(string Value, string Unit = "", string Label = "", double? Progress = null);
-
-public sealed record NotificationFact(string Label, string Value);
-
 // 队列快照
 public sealed class NotificationSnapshot
 {

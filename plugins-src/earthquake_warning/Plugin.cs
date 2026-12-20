@@ -4,7 +4,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Glimpseon.Core;
-using Glimpseon.Core.Services;
 
 namespace EarthquakeWarning;
 
@@ -212,7 +211,7 @@ public sealed class EarthquakeWarningPlugin : GlimpseonPlugin
     {
         try
         {
-            var path = Path.Combine(Paths.DataConfig, "config.json");
+            var path = Path.Combine(Context.HostConfigDirectory, "config.json");
             if (File.Exists(path)
                 && JsonNode.Parse(File.ReadAllText(path)) is JsonObject root
                 && root["Weather"] is JsonObject weather)
@@ -247,13 +246,12 @@ public sealed class EarthquakeWarningPlugin : GlimpseonPlugin
     }
 
     // 城市解析
-    private static bool TryResolveCity(string name, out (double Lat, double Lng) coord)
+    private bool TryResolveCity(string name, out (double Lat, double Lng) coord)
     {
         coord = default;
         try
         {
-            var db = new RegionDatabase();
-            var (lon, lat) = db.GetCoordinates(name);
+            var (lon, lat) = Context.GetRegionCoordinates(name);
             if (lon is > 0 && lat is > 0)
             {
                 coord = (lat.Value, lon.Value);
@@ -264,12 +262,12 @@ public sealed class EarthquakeWarningPlugin : GlimpseonPlugin
             {
                 return false;
             }
-            foreach (var hit in db.Search(keyword)
+            foreach (var hit in Context.SearchRegions(keyword)
                          .OrderBy(n => n.Length)
                          .ThenBy(n => n, StringComparer.Ordinal)
                          .Take(8))
             {
-                var (hlon, hlat) = db.GetCoordinates(hit);
+                var (hlon, hlat) = Context.GetRegionCoordinates(hit);
                 if (hlon is > 0 && hlat is > 0)
                 {
                     coord = (hlat.Value, hlon.Value);
@@ -452,14 +450,15 @@ public sealed class EarthquakeWarningPlugin : GlimpseonPlugin
             var list = new List<Epicenter>();
             try
             {
-                var regions = new RegionDatabase().All();
+                var regions = Context.GetRegions();
                 var names = new Dictionary<int, string>();
                 foreach (var region in regions)
                 {
                     names[region.Id] = region.Name;
                 }
-                foreach (var (id, name, lon, lat) in regions)
+                foreach (var region in regions)
                 {
+                    var (id, name, lon, lat) = (region.Id, region.Name, region.Lon, region.Lat);
                     // 县级行政区
                     if (id < 10000 || string.IsNullOrWhiteSpace(name))
                     {
@@ -489,7 +488,7 @@ public sealed class EarthquakeWarningPlugin : GlimpseonPlugin
     }
 
     // 补全省市
-    private static string ExpandEpicenterName(string name)
+    private string ExpandEpicenterName(string name)
     {
         if (string.IsNullOrWhiteSpace(name)
             || name.Contains('省')
@@ -500,7 +499,7 @@ public sealed class EarthquakeWarningPlugin : GlimpseonPlugin
         }
         try
         {
-            var regions = new RegionDatabase().All();
+            var regions = Context.GetRegions();
             var hit = regions.FirstOrDefault(r => r.Name == name);
             if (hit.Id > 0)
             {

@@ -57,6 +57,20 @@
       <Setter Property="Padding" Value="0" />
     </ControlTheme>
   </ui:GlimpseonWindow.Resources>
+  <ui:GlimpseonWindow.Styles>
+    <Style Selector="Button.ghost:disabled">
+      <Setter Property="Opacity" Value="0.35" />
+    </Style>
+    <Style Selector="Button.ghost:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.ghost:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+    </Style>
+    <Style Selector="Button.ghost:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+    </Style>
+  </ui:GlimpseonWindow.Styles>
   <Grid RowDefinitions="Auto,*">
     <!-- 标题行 -->
     <Border Grid.Row="0" Height="48" Margin="0,0,8,0">

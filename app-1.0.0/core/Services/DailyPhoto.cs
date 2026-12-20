@@ -77,7 +77,7 @@ public static class DailyPhotoService
                 return Stale(cached);
             }
             var url = $"https://www.bing.com{urlBase}_1920x1080.jpg";
-            var bytes = await AppUtils.Http.GetByteArrayAsync(url);
+            var bytes = await HttpResilience.GetByteArrayAsync(url);
             if (bytes.Length == 0)
             {
                 return Stale(cached);

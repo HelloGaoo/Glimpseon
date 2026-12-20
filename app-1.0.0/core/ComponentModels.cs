@@ -20,35 +20,6 @@ using System.Text.Json.Nodes;
 
 namespace Glimpseon.Core;
 
-public enum ResizeMode
-{
-    Fixed,
-    Horizontal,
-    Vertical,
-    Free,
-}
-
-public sealed class ComponentDefinition
-{
-    public double DefaultWidth => DefaultWidthPx > 0 ? DefaultWidthPx : DefaultWidthCells * 110.0;
-    public double DefaultHeight => DefaultHeightPx > 0 ? DefaultHeightPx : DefaultHeightCells * 110.0;
-    public string Id { get; init; } = "";
-    public string DisplayName { get; init; } = "";
-    public string Category { get; init; } = "";
-    public string Icon { get; init; } = "";
-    public string Description { get; init; } = "";
-    public int MinWidthCells { get; init; } = 1;
-    public int MinHeightCells { get; init; } = 1;
-    public int DefaultWidthCells { get; init; } = 2;
-    /// <summary>默认像素宽</summary>
-    public int DefaultWidthPx { get; init; }
-    /// <summary>默认像素高</summary>
-    public int DefaultHeightPx { get; init; }
-    public int DefaultHeightCells { get; init; } = 2;
-    public ResizeMode ResizeMode { get; init; } = ResizeMode.Free;
-    public JsonElement? DefaultConfig { get; init; }
-}
-
 public sealed record ComponentCategoryInfo(string Key, string Icon)
 {
     public string LocaleKey => $"component_library.category_{Key.ToLowerInvariant()}";

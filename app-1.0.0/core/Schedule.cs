@@ -1613,6 +1613,9 @@ public static class ScheduleStore
 
     private static readonly Regex InvalidChars = new(@"[\\/:*?""<>|]", RegexOptions.Compiled);
 
+    // 档案落盘通知
+    public static event Action<string>? Written;
+
     public static string SanitizeName(string name) => InvalidChars.Replace(name.Trim(), "").Trim();
 
     private static List<string> ListJson(string dir)
@@ -1677,6 +1680,17 @@ public static class ScheduleStore
                 Log.Debug($"[档案] 临时文件清理失败: {cleanup.Message}");
             }
             throw;
+        }
+        if (Written is { } handler)
+        {
+            try
+            {
+                handler(filepath);
+            }
+            catch (Exception e)
+            {
+                Log.Debug($"[档案] 写入通知失败: {e.Message}");
+            }
         }
     }
 

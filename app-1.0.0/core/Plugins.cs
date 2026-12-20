@@ -29,20 +29,6 @@ using Glimpseon.UI;
 
 namespace Glimpseon.Core;
 
-public static class PluginApi
-{
-    public const int HostApiVersion = 1;
-
-    /// <summary>0=未登记 视为兼容</summary>
-    public static bool IsCompatible(int apiVersion) => apiVersion == 0 || apiVersion == HostApiVersion;
-
-    // 事件名
-    public const string EventTimeTick = "TimeTick";
-    public const string EventCourseChanged = "CourseChanged";
-    public const string EventClassStateChanged = "ClassStateChanged";
-    public const string EventAppClosing = "AppClosing";
-}
-
 internal static class PluginFs
 {
     /// <summary>解析到 root 内 越界返回 false</summary>
@@ -155,100 +141,31 @@ public sealed class PluginManifest
     }
 }
 
-public abstract class GlimpseonPlugin
+// 宿主能力桥
+internal sealed class PluginHostBridge : IPluginHost
 {
-    public PluginContext Context { get; internal set; } = null!;
-    public abstract void OnLoad();
-    public virtual void OnUnload() { }
+    public static readonly PluginHostBridge Instance = new();
 
-    /// <summary>插件命令</summary>
-    public virtual void OnCommand(string command, JsonObject? args) { }
-}
+    public string ConfigDirectory => Paths.DataConfig;
 
-public sealed class PluginContext
-{
-    private readonly string _configPath;
+    public void LogInfo(string pluginId, string message) => Log.Info($"[plugin:{pluginId}] {message}");
+    public void LogWarning(string pluginId, string message) => Log.Warning($"[plugin:{pluginId}] {message}");
+    public void LogError(string pluginId, string message) => Log.Error($"[plugin:{pluginId}] {message}");
 
-    public string Id { get; }
-    /// <summary>插件目录</summary>
-    public string PluginDirectory { get; }
-    public int ApiVersion { get; }
+    public void RegisterComponent(string pluginId, ComponentDefinition definition, Func<JsonElement?, Control> factory)
+        => PluginService.RegisterComponent(pluginId, definition, factory);
 
-    internal PluginContext(PluginManifest manifest, string directory)
-    {
-        Id = manifest.Id;
-        PluginDirectory = directory;
-        ApiVersion = manifest.ApiVersion;
-        _configPath = Path.Combine(directory, "config.json");
-    }
-
-    public void LogInfo(string message) => Log.Info($"[plugin:{Id}] {message}");
-    public void LogWarning(string message) => Log.Warning($"[plugin:{Id}] {message}");
-    public void LogError(string message) => Log.Error($"[plugin:{Id}] {message}");
-
-    public JsonObject ReadConfig()
-    {
-        try
-        {
-            if (File.Exists(_configPath) && JsonNode.Parse(File.ReadAllText(_configPath)) is JsonObject obj)
-            {
-                return obj;
-            }
-        }
-        catch (Exception e)
-        {
-            LogWarning($"config.json 读取失败 用空对象: {e.Message}");
-        }
-        return new JsonObject();
-    }
-
-    public void WriteConfig(JsonObject config)
-    {
-        try
-        {
-            var dir = Path.GetDirectoryName(_configPath);
-            if (!string.IsNullOrEmpty(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
-            File.WriteAllText(_configPath, config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-        }
-        catch (Exception e)
-        {
-            LogError($"config.json 写入失败: {e.Message}");
-        }
-    }
-
-    public void RegisterComponent(ComponentDefinition definition, Func<JsonElement?, Control> factory)
-        => PluginService.RegisterComponent(Id, definition, factory);
-
-    public void RegisterScheduleProvider(string name, Func<List<ScheduleRow>> provider)
-        => PluginService.RegisterScheduleProvider(Id, name, provider);
+    public void RegisterScheduleProvider(string pluginId, string name, Func<List<ScheduleRow>> provider)
+        => PluginService.RegisterScheduleProvider(pluginId, name, provider);
 
     public void PushAnnouncement(string text) => Announcements.Append(text);
 
-    // 事件订阅
-
-    public void SubscribeTimeTick(Action<DateTime> handler)
-        => PluginEventBus.Add(new PluginSubscription { PluginId = Id, Event = PluginApi.EventTimeTick, Handler = p => handler((DateTime)p!) });
-
-    public void SubscribeCourseChanged(Action<ScheduleRow?> handler)
-        => PluginEventBus.Add(new PluginSubscription { PluginId = Id, Event = PluginApi.EventCourseChanged, Handler = p => handler(p as ScheduleRow) });
-
-    public void SubscribeClassStateChanged(Action<PluginClassState> handler)
-        => PluginEventBus.Add(new PluginSubscription { PluginId = Id, Event = PluginApi.EventClassStateChanged, Handler = p => handler((PluginClassState)p!) });
-
-    public void SubscribeAppClosing(Action handler)
-        => PluginEventBus.Add(new PluginSubscription { PluginId = Id, Event = PluginApi.EventAppClosing, Handler = _ => handler() });
-
-    // 状态拉取
+    public void Subscribe(string pluginId, string eventName, Action<object?> handler)
+        => PluginEventBus.Add(new PluginSubscription { PluginId = pluginId, Event = eventName, Handler = handler });
 
     public DateTime GetNow() => AppUtils.PreciseNow();
 
     public List<ScheduleRow> GetTodaySchedule() => TimetableScheduleProvider.GetTodaySchedule();
-
-    public ScheduleRow? GetCurrentCourse()
-        => TimetableScheduleProvider.GetTodaySchedule().FirstOrDefault(r => r.IsCurrent);
 
     public PluginClassState? GetClassState() => PluginEventBus.LatestClassState;
 
@@ -277,17 +194,12 @@ public sealed class PluginContext
         return File.Exists(path) ? path : null;
     }
 
-    // 通知
-
-    /// <summary>弹通知 style: corner/scroll/fullscreen</summary>
-    /// <param name="speak">是否朗读</param>
-    [Obsolete("改用 Notify(NotificationRequest)")]
-    public void ShowNotification(string content, int durationSeconds = 5, string style = "corner", bool speak = false)
+    public void ShowLegacyNotification(string pluginId, string content, int durationSeconds, string style, bool speak)
     {
         content = (content ?? "").Trim();
         if (content.Length == 0)
         {
-            LogWarning("通知内容为空 跳过");
+            LogWarning(pluginId, "通知内容为空 跳过");
             return;
         }
         var type = (style ?? "").Trim().ToLowerInvariant() switch
@@ -301,8 +213,8 @@ public sealed class PluginContext
             Type = type,
             Title = content,
             Content = content,
-            Source = $"plugin:{Id}",
-            SourceId = Id,
+            Source = $"plugin:{pluginId}",
+            SourceId = pluginId,
             Channel = "default",
             Severity = type switch
             {
@@ -324,11 +236,10 @@ public sealed class PluginContext
         }
     }
 
-    /// <summary>发送通知</summary>
-    public string Notify(NotificationRequest request)
+    public string Notify(string pluginId, NotificationRequest request)
     {
-        var source = string.IsNullOrWhiteSpace(request.Source) ? $"plugin:{Id}" : request.Source;
-        return NotificationCenter.Instance.Submit(request with { Source = source, SourceId = Id });
+        var source = string.IsNullOrWhiteSpace(request.Source) ? $"plugin:{pluginId}" : request.Source;
+        return NotificationCenter.Instance.Submit(request with { Source = source, SourceId = pluginId });
     }
 
     public bool UpdateNotification(string id, NotificationRequest patch) =>
@@ -336,6 +247,14 @@ public sealed class PluginContext
 
     public bool CancelNotification(string id) =>
         NotificationCenter.Instance.Cancel(id, "插件取消");
+
+    public List<PluginRegion> GetRegions() =>
+        new RegionDatabase().All().Select(r => new PluginRegion(r.Id, r.Name, r.Lon, r.Lat)).ToList();
+
+    public List<string> SearchRegions(string keyword) => new RegionDatabase().Search(keyword);
+
+    public (double? Lon, double? Lat) GetRegionCoordinates(string name) =>
+        new RegionDatabase().GetCoordinates(name);
 }
 
 public enum PluginLoadStatus
@@ -570,7 +489,7 @@ internal sealed class PluginLoadContext : AssemblyLoadContext
         {
             return true;
         }
-        if (name == "GlimpseonMain" || name == "netstandard" || name == "mscorlib" || name == "Microsoft.CSharp")
+        if (name == "GlimpseonMain" || name == "Glimpseon.Sdk" || name == "netstandard" || name == "mscorlib" || name == "Microsoft.CSharp")
         {
             return true;
         }
@@ -1045,7 +964,7 @@ public static class PluginService
             lp.Error = $"实例化失败: {e.Message}";
             return;
         }
-        instance.Context = new PluginContext(manifest, lp.Directory);
+        instance.Context = new PluginContext(PluginHostBridge.Instance, manifest.Id, manifest.ApiVersion, lp.Directory);
         try
         {
             instance.OnLoad();

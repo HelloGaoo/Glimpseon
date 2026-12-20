@@ -5,5 +5,11 @@
   <Folder Name="/plugins-src/">
     <Project Path="plugins-src/earthquake_warning/EarthquakeWarning.csproj" />
   </Folder>
+  <Folder Name="/sdk/">
+    <Project Path="sdk/Glimpseon.Sdk/Glimpseon.Sdk.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Glimpseon.Tests/Glimpseon.Tests.csproj" />
+  </Folder>
   <Project Path="Glimpseon.csproj" />
 </Solution>

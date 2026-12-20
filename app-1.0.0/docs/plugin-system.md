@@ -151,9 +151,11 @@ data/
 
 启动期残留清理: cache/plugin-packages/stage_*, data/plugins/*.bak_*, data/plugins/*.gplugin.failed
 
-## 6 插件 SDK (core/Plugins.cs)
+## 6 插件 SDK (sdk/Glimpseon.Sdk)
 
-宿主程序集即 SDK 插件工程直接 ProjectReference GlimpseonMain.csproj 同一程序集内类型天然统一
+独立类库 `sdk/Glimpseon.Sdk/Glimpseon.Sdk.csproj` 承载插件契约 (基类/上下文/通知/组件/课表模型) 命名空间仍为 `Glimpseon.Core` 宿主与插件均 ProjectReference 该工程 插件侧 `Private=false` 不随包分发 `Glimpseon.Sdk.dll`
+宿主 `PluginLoadContext.IsHostAssembly` 将 `Glimpseon.Sdk` 回落 Default ALC 保证类型同一 宿主内部类型 (如 `RegionDatabase`) 经 `IPluginHost` / `PluginContext` 暴露 插件不直接引用 `GlimpseonMain`
+`PluginApi.HostApiVersion = 2` 旧宿主编译的插件 (apiVersion 1) 由清单校验拒载 避免 ABI 漂移在运行期崩
 
 ### 6.1 生命周期基类
 
@@ -542,7 +544,8 @@ zh_CN 基准 (zh_TW/en_US 键集完全一致, 新增/删除词条三语同步)
 
 ### 14.2 示例插件 examples/PluginSample
 
-- 独立 csproj: net10.0-windows10.0.19041.0 类库 Reference 宿主 GlimpseonMain.dll
+- 独立 csproj: net10.0-windows10.0.19041.0 类库 ProjectReference `sdk/Glimpseon.Sdk/Glimpseon.Sdk.csproj` (`Private=false`)
+- 产出目录不包含 `Glimpseon.Sdk.dll` 运行时由宿主程序集提供
 - 打包必须带 **dll + deps.json + manifest.json** (缺 deps.json 时插件私有依赖解析不到; 当前仓库里的 pkg/*.gplugin 只含 dll, 换包时补上)
 - 产出 .gplugin 包另测导入链路
 
@@ -586,12 +589,12 @@ zh_CN 基准 (zh_TW/en_US 键集完全一致, 新增/删除词条三语同步)
 | ---- | ---- | ---- | ---- |
 | 组件注册 | ClassIsland DI 容器 CW2 API 门面 | 定义进 ComponentRegistry 真身工厂 StyleWidgetFactory 前置查询 | 全项目无 DI 注册表零改动接入现有组件库/拖拽/配置重建链路 |
 | 课表提供者 | ClassIsland 独立 IScheduleProvider 选择 UI | 复用 ProfileSource 增 `plugin:<pluginId>:<name>` 来源 分发链首位 | 三个内置来源已是字符串分发 零新概念 课表组件自动吃到数据 |
-| SDK 形态 | ClassIsland 拆 Core 程序集 CW2 拆 api 模块 | 宿主程序集即 SDK ProjectReference 直引 | 未上线拆程序集是纯维护成本 插件生态出现再抽 Glimpseon.Sdk.dll |
+| SDK 形态 | ClassIsland 拆 Core 程序集 CW2 拆 api 模块 | 独立 `Glimpseon.Sdk` 程序集 宿主与插件共引 | 契约与宿主实现解耦 宿主侧能力经 `IPluginHost` 注入 apiVersion 挡住旧 ABI |
 | 组件宿主 | 要求继承自家 Widget 基类 | 工厂返回任意 Control 宿主包 DraggableContainer | 插件最小成本出活 需卡片底座再继承 WidgetCardBase |
 
 ### 15.3 已知弱点与演进路径
 
-- 宿主程序集即 SDK > 宿主内部改动可破坏插件编译 apiVersion 只挡运行时崩 挡不住 ABI 漂移 > 演进: 抽独立 SDK 程序集
+- 已抽独立 `sdk/Glimpseon.Sdk` 程序集 宿主内部改动不再直接破坏插件编译; `HostApiVersion=2` 拒载旧 ABI 插件 后续契约破坏性变更须递增版本
 - 运行期不卸载 启停靠重启 > collectible ALC 热卸载在 Avalonia 事件/定时器持有引用时易泄漏 ClassIsland 亦只做到重启生效 > 卸载时已注销组件/课表/订阅, ALC 本身留到进程退出
 - 市场为纯索引分发 无签名链 依赖索引仓库审核与 sha256 完整性 (索引 id 已过白名单, 但索引本身仍是信任源) > 演进: 收录包构建签名校验
 - 自动更新只下载不安装 (需要重启), 且不校验版本一致性之外的东西

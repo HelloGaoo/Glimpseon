@@ -79,7 +79,10 @@ Version/BuildDate 读 AppDir/record.json 的 version/build\_date 失败 ("1.0.0"
 ### 5.2 HTTP
 
 - 共享 AppUtils.Http > 跳过证书校验 UA Chrome/120 超时 15s
-- GetJsonAsync(url) > 异常 Log.Error 返回 null 服务层统一依赖此语义
+- HttpResilience > GET 重试 (2 次 8s/次) + 指数退避抖动 + 按 host 熔断 (连续 3 次失败开 60s 半开探针) > 408/429/5xx/超时重试 4xx 不重试
+- GetJsonAsync(url) > HttpResilience.GetStringAsync > 熔断跳过记 Debug 其余异常 Log.Error 返回 null 服务层统一依赖此语义
+- Poetry 使用独立策略 (4s/次 2 次 熔断 2 次开 2min) 失败 Log.Warning 熔断跳过 Debug
+- CacheRefresher 失败退避 30s→5min (指数抖动) 期间不重复请求
 
 ### 5.3 翻译
 

@@ -32,6 +32,9 @@ GlimpseonMain.exe/.dll
 | ------------------ | ------------------------------------------------- |
 | AppConfig.cs       | ConfigItem<T> 与 Config 注册表 全部配置项声明                |
 | AppUtils.cs        | 翻译 单实例 JSON 缓存 CacheRefresher 自启动 NTP 字体 主题色 HTTP |
+| HttpResilience.cs  | HTTP 重试 指数退避 抖动 按 host 熔断                        |
+| ScheduleHistory.cs | 课表档案快照 撤销/重做栈                                   |
+| ScheduleBackup.cs  | 课表档案备份 列表 恢复 保留清理                              |
 | Paths.cs           | 包根/版本目录/data 子目录推导 record.json 版本读取               |
 | Constants.cs       | 应用名 图标路径 资源路径 课表来源常量                              |
 | Record.cs          | record.json 生成 加载 停用 文件哈希清单                       |
