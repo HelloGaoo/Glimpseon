@@ -187,7 +187,7 @@ public static class LanNotificationService
                     IsRunning = true;
                 }
                 QueueAddressRefresh();
-                Log.Info($"[局域网通知] 监听 0.0.0.0:{bound}");
+                Log.Info($"[局域网] 监听 0.0.0.0:{bound}");
             }
             catch (Exception e)
             {
@@ -198,7 +198,7 @@ public static class LanNotificationService
                     IsRunning = false;
                     LastError = e.Message;
                 }
-                Log.Warning($"[局域网通知] 启动失败: {e.Message}");
+                Log.Warning($"[局域网] 启动失败: {e.Message}");
             }
         }
         finally
@@ -226,7 +226,7 @@ public static class LanNotificationService
         }
         catch (Exception e)
         {
-            Log.Debug($"[局域网通知] 停止失败: {e.Message}");
+            Log.Debug($"[局域网] 停止失败: {e.Message}");
         }
     }
 

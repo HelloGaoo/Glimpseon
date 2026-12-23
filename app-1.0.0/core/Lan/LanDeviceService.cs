@@ -56,12 +56,10 @@ internal static class LanDeviceService
         if (candidates.Count > 0)
         {
             var index = candidates.FindIndex(f => string.Equals(f, current, StringComparison.OrdinalIgnoreCase));
-            next = index >= 0
-                ? candidates[(index + 1) % candidates.Count]
-                : candidates.FirstOrDefault(f => !string.Equals(f, current, StringComparison.OrdinalIgnoreCase));
-            if (candidates.Count == 1 && index < 0 && next is not null && string.Equals(next, current, StringComparison.OrdinalIgnoreCase))
+            var pick = index >= 0 ? candidates[(index + 1) % candidates.Count] : candidates[0];
+            if (!string.Equals(pick, current, StringComparison.OrdinalIgnoreCase))
             {
-                next = null;
+                next = pick;
             }
         }
         next ??= await WallpaperService.FetchAsync().ConfigureAwait(false);

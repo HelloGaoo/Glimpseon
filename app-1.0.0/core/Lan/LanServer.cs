@@ -17,6 +17,7 @@
 // 局域网服务
 using System.Net;
 using System.Text.Encodings.Web;
+using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -248,4 +249,15 @@ internal sealed partial class LanServer : IAsyncDisposable
     }
 
     internal static string RemoteIp(HttpContext ctx) => LanAuth.NormalizeIp(ctx.Connection.RemoteIpAddress);
+
+    private static string GetString(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? ""
+            : "";
+
+    private static int GetInt(JsonElement root, string name, int fallback) =>
+        root.TryGetProperty(name, out var value) && value.TryGetInt32(out var number) ? number : fallback;
+
+    private static bool GetBool(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
 }

@@ -93,14 +93,6 @@ internal sealed class SystemToastHandle
         {
             // 忽略
         }
-        try
-        {
-            ToastNotificationManager.History.Remove(_tag, GroupName, SystemToastService.Aumid);
-        }
-        catch
-        {
-            // 忽略
-        }
         Close();
     }
 
@@ -216,7 +208,7 @@ internal static class SystemToastService
     private static readonly Guid AppUserModelIdFormatId = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
     private static bool _initialized;
     private static bool _ready;
-    private static HttpClient? _http;
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
 
     public static bool IsReady
     {
@@ -408,8 +400,7 @@ internal static class SystemToastService
     {
         try
         {
-            _http ??= new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-            using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+            using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return null;

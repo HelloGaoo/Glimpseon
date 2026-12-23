@@ -134,6 +134,7 @@ internal sealed class LanFileStore
                 if (now - File.GetLastWriteTimeUtc(file) > TimeSpan.FromHours(24))
                 {
                     File.Delete(file);
+                    _sessionLocks.TryRemove(Path.GetFileNameWithoutExtension(file), out _);
                 }
             }
             catch

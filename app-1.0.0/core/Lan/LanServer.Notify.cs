@@ -159,7 +159,7 @@ internal sealed partial class LanServer
                 return;
             }
             await WriteJsonAsync(ctx, 200, new { ok = true, id }).ConfigureAwait(false);
-            Log.Info($"[局域网通知] {remote} {title}: {content[..Math.Min(30, content.Length)]}");
+            Log.Info($"[局域网] {remote} {title}: {content[..Math.Min(30, content.Length)]}");
         }
     }
 
@@ -172,15 +172,4 @@ internal sealed partial class LanServer
         state = record.State,
         at = (record.ShownAt ?? record.CreatedAt).ToString("HH:mm:ss"),
     };
-
-    private static string GetString(JsonElement root, string name) =>
-        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString() ?? ""
-            : "";
-
-    private static int GetInt(JsonElement root, string name, int fallback) =>
-        root.TryGetProperty(name, out var value) && value.TryGetInt32(out var number) ? number : fallback;
-
-    private static bool GetBool(JsonElement root, string name) =>
-        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
 }

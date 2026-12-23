@@ -172,7 +172,7 @@ internal sealed partial class LanServer
             SpeakPolicy = NotificationSpeakPolicy.None,
             Slots = new NotificationSlots { Headline = "收到文件", Subline = done.Name },
         });
-        Log.Info($"[局域网通知] {remote} 上传文件 {done.Name} ({LanFileStore.FormatSize(done.Size)})");
+        Log.Info($"[局域网] {remote} 上传文件 {done.Name} ({LanFileStore.FormatSize(done.Size)})");
         await WriteJsonAsync(ctx, 200, new { ok = true, name = done.Name, size = done.Size, renamed = done.Renamed }).ConfigureAwait(false);
     }
 

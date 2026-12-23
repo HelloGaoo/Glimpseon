@@ -532,7 +532,7 @@ function renderShares(shares) {
   if (!shares.length) {
     const p = document.createElement('p');
     p.className = 'empty';
-    p.textContent = '电脑端可在 设置 → 通知 → 局域网 中分享文件或文件夹';
+    p.textContent = '电脑端可在 设置 → 通知 → 局域网连接 中分享文件或文件夹';
     host.appendChild(p);
     return;
   }

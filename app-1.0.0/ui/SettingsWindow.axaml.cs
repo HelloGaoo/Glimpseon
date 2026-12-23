@@ -985,7 +985,7 @@ public partial class SettingsWindow : GlimpseonWindow
         }
         catch (Exception e)
         {
-            Log.Warning($"[局域网通知] 二维码生成失败: {e.Message}");
+            Log.Warning($"[局域网] 二维码生成失败: {e.Message}");
             return null;
         }
     }

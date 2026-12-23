@@ -73,7 +73,7 @@ internal sealed partial class LanServer
                 await WriteErrorAsync(ctx, 500, "写入电脑剪贴板失败").ConfigureAwait(false);
                 return;
             }
-            Log.Info($"[局域网通知] {RemoteIp(ctx)} 发送文本到剪贴板 ({text.Length} 字)");
+            Log.Info($"[局域网] {RemoteIp(ctx)} 发送文本到剪贴板 ({text.Length} 字)");
             await WriteJsonAsync(ctx, 200, new { ok = true }).ConfigureAwait(false);
         }
     }

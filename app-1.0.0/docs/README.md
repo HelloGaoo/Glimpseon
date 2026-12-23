@@ -18,7 +18,7 @@ Glimpseon 是一款基于 Avalonia 的 Windows 桌面信息看板
 | [UI 模块](ui-modules.md)         | ui/ 下各界面实现                          |
 | [组件系统](component-system.md)    | 网格布局 组件定义 页面管理 编辑模式                 |
 | [通知系统](notification-system.md)  | 统一通知中心 优先级队列 来源渠道 样式规范 迁移计划      |
-| [局域网互联](lan-notification.md)   | 同 Wi-Fi 网页：通知 / 文件互传 / 文本 / 设备控制      |
+| [局域网连接](lan-notification.md)   | 同 Wi-Fi 网页：通知 / 文件互传 / 文本 / 设备控制      |
 | [自动化系统](automation-system.md)  | 触发器 条件 动作 策略编辑器                     |
 | [配置系统](configuration.md)       | 配置项机制与全表                            |
 | [版本机制](Versioning.md)          | 启动器选择 record.json 更新流水线 回退          |

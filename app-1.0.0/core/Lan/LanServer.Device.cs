@@ -78,7 +78,7 @@ internal sealed partial class LanServer
                 return;
             }
             LanDeviceService.SetVolume(level);
-            Log.Info($"[局域网通知] {RemoteIp(ctx)} 设置音量 {Math.Clamp(level, 0, 100)}");
+            Log.Info($"[局域网] {RemoteIp(ctx)} 设置音量 {Math.Clamp(level, 0, 100)}");
             await WriteJsonAsync(ctx, 200, DeviceStatus()).ConfigureAwait(false);
         }
     }
@@ -100,7 +100,7 @@ internal sealed partial class LanServer
             }
             var muted = value.ValueKind == JsonValueKind.True;
             LanDeviceService.SetMute(muted);
-            Log.Info($"[局域网通知] {RemoteIp(ctx)} {(muted ? "静音" : "取消静音")}");
+            Log.Info($"[局域网] {RemoteIp(ctx)} {(muted ? "静音" : "取消静音")}");
             await WriteJsonAsync(ctx, 200, DeviceStatus()).ConfigureAwait(false);
         }
     }
@@ -130,7 +130,7 @@ internal sealed partial class LanServer
                         return;
                     }
                     await WriteJsonAsync(ctx, 200, new { ok = true, action }).ConfigureAwait(false);
-                    Log.Info($"[局域网通知] {remote} 设备操作 {action}");
+                    Log.Info($"[局域网] {remote} 设备操作 {action}");
                     _ = Task.Run(async () =>
                     {
                         await Task.Delay(500).ConfigureAwait(false);
@@ -158,7 +158,7 @@ internal sealed partial class LanServer
                         await WriteErrorAsync(ctx, 500, "熄屏失败").ConfigureAwait(false);
                         return;
                     }
-                    Log.Info($"[局域网通知] {remote} 设备操作 screen-off");
+                    Log.Info($"[局域网] {remote} 设备操作 screen-off");
                     await WriteJsonAsync(ctx, 200, new { ok = true }).ConfigureAwait(false);
                     return;
                 case "wallpaper-next":
@@ -168,7 +168,7 @@ internal sealed partial class LanServer
                         await WriteErrorAsync(ctx, 404, "没有可切换的壁纸").ConfigureAwait(false);
                         return;
                     }
-                    Log.Info($"[局域网通知] {remote} 切换壁纸 {wallpaper}");
+                    Log.Info($"[局域网] {remote} 切换壁纸 {wallpaper}");
                     await WriteJsonAsync(ctx, 200, new { ok = true, wallpaper }).ConfigureAwait(false);
                     return;
                 default:
